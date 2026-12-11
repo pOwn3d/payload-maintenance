@@ -191,6 +191,19 @@ describe('GET /status — hors maintenance', () => {
     }
   })
 
+  it('refuse le contournement, sans tomber en panne, quand la regle d acces leve', async () => {
+    const handler = createStatusHandler('maintenance', true, 'media', undefined, 1, {
+      adminAccess: () => {
+        throw new Error('rbac unavailable')
+      },
+    })
+    const response = await handler(
+      makeReq({ global: { ...settings, enabled: true }, user: { collection: 'users' } }),
+    )
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ enabled: true, canBypass: false })
+  })
+
   it('garde la reponse complete pour un admin, qui previsualise la page', async () => {
     const body = await read(settings, { collection: 'users', role: 'admin' })
     expect(body.customHTML).toBe('<p>draft</p>')

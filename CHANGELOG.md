@@ -5,6 +5,17 @@ All notable changes to `@consilioweb/payload-maintenance` will be documented in 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **The middleware no longer lets every signed-in account through maintenance.** Any account of
+  the collection named by `usersCollectionSlug` saw the real site, even one that `access.admin`
+  keeps out of the admin panel. The bypass now follows the same rule as the admin endpoints
+  (`adminCollectionSlug`, `access.admin`, or `adminAccess`), answered by the status endpoint in a
+  new `canBypass` field, and refuses when it gets no answer. If your `statusEndpoint` points to a
+  route of your own, it must forward the request headers and that field.
+
 ## [0.10.0] - 2026-12-11
 
 ### Breaking

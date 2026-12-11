@@ -144,9 +144,16 @@ export function createStatusHandler(
       // Read-only schedule check — compute effective state without mutating global
       const enabled = isUnderMaintenance(maintenance)
 
+      // Also what the middleware asks before letting a signed-in visitor through
+      // maintenance. A host rule that throws refuses.
+      const canBypass = await isMaintenanceAdmin(req, adminOptions).catch((error: unknown) => {
+        req.payload.logger.error(`[maintenance] Admin access check failed: ${error}`)
+        return false
+      })
+
       // Outside maintenance nothing is on display: only the administrator who
       // prepares and previews the page needs the settings.
-      if (!enabled && !(await isMaintenanceAdmin(req, adminOptions))) {
+      if (!enabled && !canBypass) {
         return Response.json({
           enabled,
           isAuthenticated: Boolean(req.user),
@@ -162,6 +169,7 @@ export function createStatusHandler(
 
       return Response.json({
         enabled,
+        canBypass,
         isAuthenticated: Boolean(req.user),
         template: maintenance.template || 'minimal',
         maintenanceType: maintenance.maintenanceType || 'maintenance',

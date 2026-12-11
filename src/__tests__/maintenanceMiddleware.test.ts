@@ -24,6 +24,9 @@ interface FetchScript {
   status?: () => Response
   /** Answer of GET <origin>/api/<slug>/me */
   me?: (url: string, init: RequestInit | undefined) => Response
+  /** Answer of the status endpoint asked with a visitor's token: may that
+   *  account bypass maintenance? An administrator unless the test says otherwise. */
+  right?: (init: RequestInit) => Response
   /** Answer of GET <origin>/api/maintenance/page */
   page?: () => Response
 }
@@ -38,6 +41,11 @@ function installFetch(script: FetchScript = {}) {
     const url = String(input)
     calls.push(url)
     if (url.includes('/maintenance/status')) {
+      if (new Headers((init as RequestInit | undefined)?.headers).has('authorization')) {
+        return script.right
+          ? script.right(init as RequestInit)
+          : Response.json({ enabled: true, canBypass: true })
+      }
       return script.status ? script.status() : Response.json({ enabled: false })
     }
     if (url.endsWith('/me')) {
@@ -475,6 +483,61 @@ describe('middleware — dérogation des utilisateurs connectés', () => {
     installFetch({ status: maintenanceOn(), me: meAnswers({ slug: 'users', token: GOOD_TOKEN }) })
     const middleware = await makeMiddleware()
     expect(await middleware(request('/blog', { cookie: `payload-token=${GOOD_TOKEN}` }))).toBeNull()
+  })
+
+  it('bloque un compte reconnu à qui le panneau est refusé, sans redemander', async () => {
+    const { calls } = installFetch({
+      status: maintenanceOn(),
+      me: meAnswers({ slug: 'users', token: GOOD_TOKEN }),
+      right: () => Response.json({ enabled: true, canBypass: false }),
+    })
+    const middleware = await makeMiddleware()
+    const visit = () => middleware(request('/blog', { cookie: `payload-token=${GOOD_TOKEN}` }))
+    expect((await visit())?.status).toBe(503)
+    expect((await visit())?.status).toBe(503)
+    expect(calls.filter((url) => url.endsWith('/me'))).toHaveLength(1)
+  })
+
+  it.each([
+    ['une panne réseau', () => { throw new Error('ECONNRESET') }],
+    ['un 503', () => Response.json({ error: 'down' }, { status: 503 })],
+    ['une réponse sans décision', () => Response.json({ enabled: true })],
+  ] as Array<[string, () => Response]>)(
+    'bloque puis redemande quand la vérification du droit donne %s',
+    async (_label, broken) => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      let answer = broken
+      installFetch({
+        status: maintenanceOn(),
+        me: meAnswers({ slug: 'users', token: GOOD_TOKEN }),
+        right: () => answer(),
+      })
+      const middleware = await makeMiddleware()
+      const visit = () => middleware(request('/blog', { cookie: `payload-token=${GOOD_TOKEN}` }))
+      expect((await visit())?.status).toBe(503)
+      answer = () => Response.json({ enabled: true, canBypass: true })
+      expect(await visit()).toBeNull()
+    },
+  )
+
+  it('ne compte pas un compte reconnu mais refusé parmi les jetons inconnus de son adresse', async () => {
+    const token = (id: number) => `${JWT_HEADER}.account-${id}.c2lnbmF0dXJl`
+    installFetch({
+      status: maintenanceOn(),
+      me: () => Response.json({ user: { id: 1 } }),
+      right: (init) =>
+        Response.json({
+          enabled: true,
+          canBypass: new Headers(init.headers).get('authorization') === `JWT ${GOOD_TOKEN}`,
+        }),
+    })
+    const middleware = await makeMiddleware()
+    const visit = (value: string) =>
+      middleware(
+        request('/blog', { cookie: `payload-token=${value}`, 'x-forwarded-for': '203.0.113.9' }),
+      )
+    for (let id = 0; id < 40; id++) expect((await visit(token(id)))?.status).toBe(503)
+    expect(await visit(GOOD_TOKEN)).toBeNull()
   })
 
   it('bloque un compte que Payload ne reconnaît pas sur cette collection', async () => {
