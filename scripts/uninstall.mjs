@@ -35,7 +35,7 @@
 
 import fs from 'node:fs'
 import path from 'node:path'
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { EXIT_STILL_LINKED, parseOptions, tableName } from './options.mjs'
 
@@ -83,12 +83,29 @@ function detectPackageManager(dir) {
   return 'npm'
 }
 
-function run(cmd, cwd) {
-  console.log(`  ${C.dim}$ ${cmd}${C.reset}`)
+const payloadCommand = (pm) => [pm === 'npm' ? 'npx' : pm, 'payload']
+
+/** Characters a Windows shell reads literally: nothing else may reach it. */
+const SHELL_LITERAL = /^[\w@./,=:-]+$/
+
+function run(command, cwd) {
+  const line = command.join(' ')
+  console.log(`  ${C.dim}$ ${line}${C.reset}`)
+  const [file, ...args] = command
+  const options = { cwd, stdio: 'inherit' }
   try {
-    execSync(cmd, { cwd, stdio: 'inherit' })
+    if (process.platform !== 'win32') {
+      execFileSync(file, args, options)
+    } else {
+      // Package managers are .cmd files there, which Node only starts through a shell.
+      if (!command.every((part) => SHELL_LITERAL.test(part))) {
+        throw new Error(`Refusing to run: ${line}`)
+      }
+      execSync(line, options)
+    }
     return 0
   } catch (error) {
+    if (typeof error.status !== 'number') console.log(`  ${C.red}${error.message}${C.reset}`)
     return error.status ?? 1
   }
 }
@@ -235,14 +252,11 @@ function main() {
     console.log(`  database, and the admin UI that could read them is going away.${C.reset}`)
   } else {
     const script = `node_modules/${PACKAGE_NAME}/scripts/purge-data.mjs`
-    const runner = pm === 'npm' ? 'npx payload' : `${pm} payload`
-    const slugsFlag = options.slugs ? ` --slugs=${options.slugs.join(',')}` : ''
+    const mode = dryRun ? ['--dry-run'] : ['--confirm', '--for-removal']
+    const slugsFlag = options.slugs ? [`--slugs=${options.slugs.join(',')}`] : []
     // `payload run` is what gives the script the host's config, env and TS
     // pipeline. Without it, importing payload.config.ts from plain node fails.
-    const status = run(
-      `${runner} run ${script} ${dryRun ? '--dry-run' : '--confirm --for-removal'}${slugsFlag}`,
-      projectDir,
-    )
+    const status = run([...payloadCommand(pm), 'run', script, ...mode, ...slugsFlag], projectDir)
     if (status === EXIT_STILL_LINKED) {
       console.log(`  ${C.yellow}The package was NOT removed: follow the three steps above.${C.reset}`)
       console.log('')
@@ -265,7 +279,8 @@ function main() {
   if (dryRun) {
     console.log(`  ${C.dim}skipped (--dry-run)${C.reset}`)
   } else {
-    if (run(`${pm === 'npm' ? 'npm uninstall' : `${pm} remove`} ${PACKAGE_NAME}`, projectDir) !== 0) {
+    const remove = pm === 'npm' ? ['npm', 'uninstall'] : [pm, 'remove']
+    if (run([...remove, PACKAGE_NAME], projectDir) !== 0) {
       console.log(`  ${C.red}The package could not be removed.${C.reset}`)
       process.exitCode = 1
       return
@@ -278,7 +293,7 @@ function main() {
   if (dryRun) {
     console.log(`  ${C.dim}skipped (--dry-run)${C.reset}`)
   } else {
-    if (run(`${pm === 'npm' ? 'npx payload' : `${pm} payload`} generate:importmap`, projectDir) !== 0) {
+    if (run([...payloadCommand(pm), 'generate:importmap'], projectDir) !== 0) {
       console.log(`  ${C.yellow}Remove the maintenancePlugin() call and its import from your`)
       console.log(`  config, then run payload generate:importmap.${C.reset}`)
     }

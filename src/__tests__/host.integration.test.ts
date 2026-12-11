@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { sqliteAdapter } from '@payloadcms/db-sqlite'
+import { NextRequest } from 'next/server'
 import {
   buildConfig,
   getPayload,
@@ -145,6 +146,38 @@ describe('an account Payload refuses in the admin panel', () => {
       expect((await call('customer', 'GET', `/${slug}`)).status, slug).toBe(403)
       expect((await call('customer', 'POST', `/${slug}`, {})).status, slug).toBe(403)
     }
+  })
+})
+
+describe('the middleware during maintenance', () => {
+  const visit = async (who: 'admin' | 'customer') => {
+    vi.resetModules()
+    const { createMaintenanceMiddleware } = await import('../middleware/maintenanceMiddleware.js')
+    return createMaintenanceMiddleware({ cacheDuration: 0 })(
+      new NextRequest('http://localhost/blog', {
+        headers: { cookie: `payload-token=${tokens[who]}` },
+      }),
+    )
+  }
+
+  beforeAll(async () => {
+    vi.stubGlobal('fetch', (input: unknown, init?: RequestInit) =>
+      handleEndpoints({ config, request: new Request(String(input), init) }),
+    )
+    await payload.updateGlobal({ slug: 'maintenance', data: { enabled: true } as never })
+  })
+
+  afterAll(async () => {
+    vi.unstubAllGlobals()
+    await payload.updateGlobal({ slug: 'maintenance', data: { enabled: false } as never })
+  })
+
+  it('keeps the maintenance page for an account Payload refuses in the admin panel', async () => {
+    expect((await visit('customer'))?.status).toBe(503)
+  })
+
+  it('serves the site to an administrator', async () => {
+    expect(await visit('admin')).toBeNull()
   })
 })
 

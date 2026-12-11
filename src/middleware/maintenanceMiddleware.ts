@@ -35,7 +35,10 @@ export interface MaintenanceMiddlewareConfig {
   /** Path to the standalone HTML maintenance page endpoint (default: '/api/maintenance/page') */
   maintenancePagePath?: string
 
-  /** Enable auth bypass — logged-in users see real site (default: true) */
+  /** Enable auth bypass — signed-in administrators see the real site (default: true).
+   *  The status endpoint decides who is one, with the same rule as the admin
+   *  endpoints: the admin collection and its `access.admin`, or the plugin's
+   *  `adminAccess`. */
   authBypass?: boolean
 
   /** Payload auth cookie name (default: 'payload-token') */
@@ -98,6 +101,14 @@ let pendingStatus: Promise<CachedStatus> | null = null
 const STATUS_TIMEOUT_MS = 30_000
 const INTERNAL_TICKET_LIFETIME_MS = 60_000
 
+/** Proof that a status call comes from this middleware: it is not rate limited. */
+async function internalTicketHeaders(): Promise<Record<string, string>> {
+  const secret = process.env.PAYLOAD_SECRET
+  if (!secret) return {}
+  const expiresAt = Date.now() + INTERNAL_TICKET_LIFETIME_MS
+  return { [INTERNAL_TICKET_HEADER]: await signInternalTicket(secret, expiresAt) }
+}
+
 /** Last-resort state when the status endpoint has never answered successfully. */
 function coldStartStatus(now: number, failClosed: boolean): CachedStatus {
   return {
@@ -133,20 +144,10 @@ async function readMaintenanceStatus(
 ): Promise<CachedStatus> {
   const now = Date.now()
   try {
-    const secret = process.env.PAYLOAD_SECRET
     const res = await fetch(`${origin}${statusEndpoint}`, {
       cache: 'no-store',
       signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
-      ...(secret
-        ? {
-            headers: {
-              [INTERNAL_TICKET_HEADER]: await signInternalTicket(
-                secret,
-                now + INTERNAL_TICKET_LIFETIME_MS,
-              ),
-            },
-          }
-        : {}),
+      headers: await internalTicketHeaders(),
     } as RequestInit)
     // A non-2xx answer (503 when the database is down, 429 under rate limiting)
     // still parses as JSON, so an unchecked res.json() used to be read as
@@ -188,8 +189,9 @@ async function readMaintenanceStatus(
 }
 
 /**
- * Validate a Payload auth token by calling /api/users/me; results are cached
- * for 15 seconds to avoid excessive requests.
+ * Validate a Payload auth token: `/api/users/me` must know the account and the
+ * status endpoint must say it may administer. Results are cached for 15 seconds
+ * to avoid excessive requests.
  *
  * Two zones, not one. A single Map evicted in insertion order let an anonymous
  * flood of unknown tokens push out the `valid: true` entries of signed-in
@@ -294,6 +296,7 @@ async function validateAuthToken(
   /** '' when no address can be attributed to the caller — see the throttle note. */
   clientIP: string,
   apiRoute: string,
+  statusEndpoint: string,
 ): Promise<boolean> {
   if (!looksLikeAuthToken(token)) return false
 
@@ -318,23 +321,41 @@ async function validateAuthToken(
 
   try {
     // Payload's `me` operation returns `{ user: null }` when the token belongs
-    // to another auth collection, so querying the admin collection here is what
-    // stops a customer/member account from bypassing maintenance mode.
+    // to another auth collection.
     // The cookie must be echoed back under its configured name: a host with a
     // custom cookiePrefix was silently losing the bypass.
     // The token also travels as `Authorization`: with `serverURL` or `csrf` set,
     // Payload ignores a cookie that comes without `Origin` or `Sec-Fetch-Site`,
     // which a server-side call has neither of.
+    const headers = { Authorization: `JWT ${token}`, Cookie: `${authCookieName}=${token}` }
     const meRes = await fetch(`${origin}${apiRoute}/${usersCollectionSlug}/me`, {
-      headers: { Authorization: `JWT ${token}`, Cookie: `${authCookieName}=${token}` },
+      headers,
       cache: 'no-store',
     } as RequestInit)
     if (meRes.ok) {
       const meData = await meRes.json()
-      const valid = Boolean(meData?.user)
-      rememberAuthResult(cacheKey, valid, now + 15_000)
-      if (!valid && clientIP) recordFailure(`auth:${clientIP}`, 60_000)
-      return valid
+      if (meData?.user) {
+        // The admin collection may hold accounts that may not enter the panel,
+        // and `/me` does not say which: only Payload can evaluate the rule.
+        const res = await fetch(`${origin}${statusEndpoint}`, {
+          headers: { ...headers, ...(await internalTicketHeaders()) },
+          cache: 'no-store',
+          signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+        } as RequestInit)
+        const canBypass: unknown = res.ok ? (await res.json())?.canBypass : undefined
+        // No answer is not a refusal: deny this request and ask again.
+        if (typeof canBypass !== 'boolean') {
+          console.warn(`[maintenance] No bypass decision from the status endpoint (HTTP ${res.status})`)
+          return false
+        }
+        // A refused account that Payload knows is not counted as a failure: it
+        // must not use up the lookups of an administrator on the same address.
+        rememberAuthResult(cacheKey, canBypass, now + 15_000)
+        return canBypass
+      }
+      rememberAuthResult(cacheKey, false, now + 15_000)
+      if (clientIP) recordFailure(`auth:${clientIP}`, 60_000)
+      return false
     }
   } catch {
     // Network error: deny the bypass for this request, but do NOT cache it.
@@ -581,6 +602,7 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
           authCookieName,
           clientIP,
           apiRoute,
+          statusEndpoint,
         )
         if (isValid) return null
       }

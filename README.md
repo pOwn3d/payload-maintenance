@@ -246,11 +246,11 @@ Everything passed to `createMaintenanceMiddleware()`.
 | `apiUrl` | `string` | Request origin | Base URL of the Payload API |
 | `excludedPaths` | `string[]` | `['/admin', '/api']` | Never-blocked paths, matched on segment boundaries |
 | `cacheDuration` | `number` | `10` | Status cache, in seconds |
-| `apiRoute` | `string` | `'/api'` | Payload `routes.api` of the host. The defaults of `statusEndpoint`, `maintenancePagePath` and `excludedPaths` follow it, as does the auth-bypass `/me` call |
-| `statusEndpoint` | `string` | `'/api/maintenance/status'` | Status endpoint to poll |
+| `apiRoute` | `string` | `'/api'` | Payload `routes.api` of the host. The defaults of `statusEndpoint`, `maintenancePagePath` and `excludedPaths` follow it, as do the auth-bypass calls |
+| `statusEndpoint` | `string` | `'/api/maintenance/status'` | Status endpoint to poll. The auth bypass also asks it whether an account may pass (`canBypass`) |
 | `maintenancePagePath` | `string` | `'/api/maintenance/page'` | Standalone HTML page endpoint to serve |
 | `return503` | `boolean` | `true` | Answer HTTP 503 instead of 200 |
-| `authBypass` | `boolean` | `true` | Let logged-in admin users through |
+| `authBypass` | `boolean` | `true` | Let signed-in administrators through, see [Bypass Maintenance](#bypass-maintenance) |
 | `authCookieName` | `string` | `'payload-token'` | Payload auth cookie name |
 | `usersCollectionSlug` | `string` | `'users'` | Collection queried to validate the auth cookie — must be the Payload admin collection |
 | `bypassCookieName` | `string` | `'maintenance-bypass'` | Bypass cookie name |
@@ -450,7 +450,7 @@ Subscribers, history and analytics are only added when their `enable*` option is
 |--------|-----|
 | **Bypass cookie** | Visit `?bypass=YOUR_SECRET`, which sets a 24h signed cookie. Requires `createMaintenanceMiddleware({ bypassSecret })` — the admin field alone is **not** read by the middleware. Without a configured secret, no bypass cookie is accepted |
 | **IP whitelist** | Requires `createMaintenanceMiddleware({ allowedIPs })` — the admin field alone is **not** read by the middleware |
-| **Auth bypass** | Logged-in users of the collection given by the middleware's `usersCollectionSlug` see the real site. Enabled by the `authBypass` checkbox on the global and the middleware's `authBypass` option |
+| **Auth bypass** | Signed-in accounts that may administer maintenance mode see the real site: an account of the admin collection that passes its `access.admin`, or, if you set the plugin's `adminAccess`, one it accepts. Every other account gets the maintenance page. The middleware's `usersCollectionSlug` must name the admin collection. Enabled by the `authBypass` checkbox on the global and the middleware's `authBypass` option |
 | **Route exclusion** | List routes (`/pricing`, `/legal/*`) in the global's "Excluded routes" field |
 | **Path exclusion** | The middleware's `excludedPaths` (default `/admin`, `/api`), matched on segment boundaries |
 
@@ -528,6 +528,10 @@ import type { MaintenanceMiddlewareConfig } from '@consilioweb/payload-maintenan
 `getNowInTimezone` is deprecated since 0.6.0 and kept only because it is part of the published API surface. It reparses a wall-clock string as server-local time, so never compare its result against a Payload date field — schedule comparisons use plain UTC instants. Safe for display formatting only.
 
 ## Upgrading
+
+### 0.10.0 -> 0.10.1
+
+**No schema change.** Only maintenance administrators now pass the maintenance page. If your `statusEndpoint` points to a route of your own, it must forward the request headers and the `canBypass` field.
 
 ### 0.9.1 -> 0.10.0
 

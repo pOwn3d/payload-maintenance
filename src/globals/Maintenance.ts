@@ -747,7 +747,7 @@ export function createMaintenanceGlobal(
               {
                 name: 'authBypass',
                 type: 'checkbox',
-                label: { en: 'Bypass for logged-in users', fr: 'Contournement pour utilisateurs connectes' },
+                label: { en: 'Bypass for administrators', fr: 'Contournement pour les administrateurs' },
                 // Seeded by the plugin option of the same name, which was dead
                 // until now. `defaultValue` only applies to a global that has
                 // never been saved, so an existing install keeps its stored
