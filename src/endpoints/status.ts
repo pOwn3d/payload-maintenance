@@ -1,11 +1,13 @@
 import type { PayloadHandler } from 'payload'
 import crypto from 'crypto'
 import { rateLimit, rateLimitResponse } from '../utils/rateLimiter.js'
-import { getEffectiveEnabled, checkScheduleState } from '../utils/schedule.js'
+import { getEffectiveEnabled, checkScheduleState, disarmSchedule } from '../utils/schedule.js'
 import { isMaintenanceAdmin, unauthorizedResponse, type AdminAccessOptions } from '../utils/access.js'
 import { resolveClientIP } from '../utils/clientIp.js'
+import { INTERNAL_TICKET_HEADER, verifyInternalTicket } from '../utils/bypassToken.js'
 import { anonymizeIp, type AnalyticsIpMode } from '../utils/anonymizeIp.js'
 import { runRetentionPurge, type RetentionOptions } from '../utils/retention.js'
+import { trimRoute } from '../utils/routes.js'
 
 /**
  * Quote every CSV cell and neutralise spreadsheet formula injection.
@@ -19,7 +21,7 @@ function csvCell(value: unknown): string {
   return `"${guarded.replace(/"/g, '""')}"`
 }
 
-function resolveMediaUrl(media: any, mediaSlug: string): string | null {
+function resolveMediaUrl(media: any, mediaSlug: string, apiRoute = '/api'): string | null {
   if (!media) return null
   // An unpopulated relation is a bare id — a string on Mongo, a number on
   // SQLite/Postgres. The numeric case already fell through to null, but the
@@ -31,7 +33,7 @@ function resolveMediaUrl(media: any, mediaSlug: string): string | null {
   // so the real URL served by Payload (or by the storage adapter) used to be
   // tested and then discarded in favour of a bare `/<filename>` path that 404s.
   if (media.url) return media.url as string
-  return media.filename ? `/api/${mediaSlug}/file/${media.filename}` : null
+  return media.filename ? `${trimRoute(apiRoute)}/${mediaSlug}/file/${media.filename}` : null
 }
 
 /**
@@ -47,6 +49,18 @@ function getClientIP(req: any, trustProxy: boolean = true, trustedProxyHops: num
   return (
     resolveClientIP(req.headers, { trustProxy, trustedProxyHops, directIp: req.ip }) || 'unknown'
   )
+}
+
+/**
+ * Per-caller limit, applied only to a caller we can name. Without a trusted
+ * address every visitor would share one bucket, and one of them could lock out
+ * all the others. /newsletter keeps its global cap. /track does not use this:
+ * its shared bucket bounds the rows anonymous callers can write, and filling it
+ * only costs statistics.
+ */
+function limitCaller(endpoint: string, ip: string, maxPerMinute: number) {
+  if (ip === 'unknown') return { allowed: true, retryAfter: 0 }
+  return rateLimit(`${endpoint}:${ip}`, maxPerMinute, 60_000)
 }
 
 /**
@@ -79,6 +93,18 @@ export function normalizeTrackedPath(raw: unknown): string {
   return trimmed
 }
 
+/** What visitors get right now, scheduled window included. */
+function isUnderMaintenance(maintenance: Record<string, any>): boolean {
+  return getEffectiveEnabled({
+    enabled: Boolean(maintenance.enabled),
+    scheduledStart: maintenance.scheduledStart as string | null,
+    scheduledEnd: maintenance.scheduledEnd as string | null,
+    autoEnable: Boolean(maintenance.autoEnable),
+    autoDisable: Boolean(maintenance.autoDisable),
+    timezone: maintenance.timezone as string | null,
+  })
+}
+
 /**
  * Public endpoint to check maintenance status (read-only, no side-effects).
  * Used by the Next.js middleware and the MaintenancePage component.
@@ -92,12 +118,21 @@ export function createStatusHandler(
   mediaSlug: string = 'media',
   excludedPaths: string[] = ['/admin', '/api'],
   trustedProxyHops: number = 1,
+  adminOptions: AdminAccessOptions = {},
+  enableSubscribers: boolean = true,
 ): PayloadHandler {
   return async (req) => {
-    // Rate limit: 60 requests per minute per IP
-    const ip = getClientIP(req, trustProxy, trustedProxyHops)
-    const { allowed, retryAfter } = rateLimit(`status:${ip}`, 60, 60_000)
-    if (!allowed) return rateLimitResponse(retryAfter)
+    // Rate limit: 60 requests per minute per IP. The middleware's own call is
+    // exempt: visitors must not be able to stop it from reading the status.
+    const internal = await verifyInternalTicket(
+      req.payload.config?.secret,
+      req.headers.get(INTERNAL_TICKET_HEADER),
+    )
+    if (!internal) {
+      const ip = getClientIP(req, trustProxy, trustedProxyHops)
+      const { allowed, retryAfter } = limitCaller('status', ip, 60)
+      if (!allowed) return rateLimitResponse(retryAfter)
+    }
 
     try {
       const maintenance = await req.payload.findGlobal({
@@ -107,14 +142,17 @@ export function createStatusHandler(
       })
 
       // Read-only schedule check — compute effective state without mutating global
-      const enabled = getEffectiveEnabled({
-        enabled: Boolean(maintenance.enabled),
-        scheduledStart: maintenance.scheduledStart as string | null,
-        scheduledEnd: maintenance.scheduledEnd as string | null,
-        autoEnable: Boolean(maintenance.autoEnable),
-        autoDisable: Boolean(maintenance.autoDisable),
-        timezone: maintenance.timezone as string | null,
-      })
+      const enabled = isUnderMaintenance(maintenance)
+
+      // Outside maintenance nothing is on display: only the administrator who
+      // prepares and previews the page needs the settings.
+      if (!enabled && !(await isMaintenanceAdmin(req, adminOptions))) {
+        return Response.json({
+          enabled,
+          isAuthenticated: Boolean(req.user),
+          showDashboardToggle: maintenance.showDashboardToggle !== false,
+        })
+      }
 
       const excludedRoutesRaw = (maintenance.excludedRoutes as string) || ''
       const excludedRoutes = excludedRoutesRaw
@@ -133,10 +171,10 @@ export function createStatusHandler(
         excludedRoutes,
         authBypass: maintenance.authBypass !== false,
         // Media
-        logoUrl: resolveMediaUrl(maintenance.logo, mediaSlug) || null,
-        backgroundImageUrl: resolveMediaUrl(maintenance.backgroundImage, mediaSlug) || null,
-        faviconUrl: resolveMediaUrl(maintenance.favicon, mediaSlug) || null,
-        splitImageUrl: resolveMediaUrl(maintenance.splitImage, mediaSlug) || null,
+        logoUrl: resolveMediaUrl(maintenance.logo, mediaSlug, req.payload.config?.routes?.api) || null,
+        backgroundImageUrl: resolveMediaUrl(maintenance.backgroundImage, mediaSlug, req.payload.config?.routes?.api) || null,
+        faviconUrl: resolveMediaUrl(maintenance.favicon, mediaSlug, req.payload.config?.routes?.api) || null,
+        splitImageUrl: resolveMediaUrl(maintenance.splitImage, mediaSlug, req.payload.config?.routes?.api) || null,
         videoUrl: (maintenance.videoUrl as string) || null,
         // Design
         backgroundColor: maintenance.backgroundColor || '#0f172a',
@@ -152,7 +190,7 @@ export function createStatusHandler(
         // Social & Contact
         socialLinks: maintenance.socialLinks || [],
         contactEmail: maintenance.contactEmail || null,
-        showNewsletterForm: Boolean(maintenance.showNewsletterForm),
+        showNewsletterForm: enableSubscribers && Boolean(maintenance.showNewsletterForm),
         newsletterPlaceholder: maintenance.newsletterPlaceholder || 'votre@email.com',
         newsletterButtonLabel: maintenance.newsletterButtonLabel || 'Me notifier',
         // Scheduling
@@ -195,12 +233,18 @@ export function createToggleHandler(
         overrideAccess: true,
       })
 
-      const newState = !current.enabled
+      // The button shows what visitors get, schedule included: flip that, not
+      // the stored value, which lags behind the window when no cron runs.
+      const schedule = current as unknown as Parameters<typeof getEffectiveEnabled>[0]
+      const newState = !getEffectiveEnabled(schedule)
 
       await req.payload.updateGlobal({
         slug: globalSlug,
-        data: { enabled: newState },
+        data: { enabled: newState, ...disarmSchedule({ ...schedule, enabled: newState }) },
         overrideAccess: true,
+        // Carries the user to the history hook.
+        req,
+        context: { maintenanceToggle: true },
       })
 
       return Response.json({
@@ -220,7 +264,21 @@ export function createToggleHandler(
  * Single acknowledgement for every newsletter outcome — see the enumeration
  * note below. Clients must not branch on this string.
  */
-const NEWSLETTER_ACK = 'If this address is valid, you will be notified.'
+const NEWSLETTER_ACK = 'If this address is valid, it has been recorded.'
+
+/**
+ * Case-insensitive: rows stored by earlier versions may hold capitals. `like`
+ * also matches longer addresses, hence the exact comparison.
+ */
+async function isSubscribed(req: any, subscribersSlug: string, email: string): Promise<boolean> {
+  const candidates = await req.payload.find({
+    overrideAccess: true,
+    collection: subscribersSlug as any,
+    where: { email: { like: email } },
+    pagination: false,
+  })
+  return candidates.docs.some((doc: any) => String(doc.email).toLowerCase() === email)
+}
 
 /**
  * Newsletter signup handler — stores email in subscribers collection.
@@ -238,14 +296,15 @@ export function createNewsletterHandler(
     // here, so a host that had explicitly disabled proxy trust was still rate
     // limited on a header the caller controls.
     const ip = getClientIP(req, trustProxy, trustedProxyHops)
-    const { allowed, retryAfter } = rateLimit(`newsletter:${ip}`, 5, 60_000)
+    const { allowed, retryAfter } = limitCaller('newsletter', ip, 5)
     if (!allowed) return rateLimitResponse(retryAfter)
     const global = rateLimit('newsletter:__all__', GLOBAL_WRITE_LIMITS.newsletter, 60_000)
     if (!global.allowed) return rateLimitResponse(global.retryAfter)
 
     try {
       const body = await req.json?.() as { email?: string; language?: string; consent?: boolean } | undefined
-      const email = body?.email
+      // One spelling per address: mail providers do not tell cases apart.
+      const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : ''
       const language = body?.language
       const consent = body?.consent
 
@@ -259,13 +318,22 @@ export function createNewsletterHandler(
       // caller something about the check, and the message must stay generic
       // exactly like the signup acknowledgement below.
       const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-      if (typeof email !== 'string' || email.length > 254 || !emailRegex.test(email)) {
+      if (email.length > 254 || !emailRegex.test(email)) {
         return Response.json({ error: 'Invalid email format' }, { status: 400 })
       }
 
       // GDPR consent is required
-      if (!consent) {
+      if (consent !== true) {
         return Response.json({ error: 'Consent is required' }, { status: 400 })
+      }
+
+      // Signups are open only while the form is on display: otherwise anyone
+      // could fill the collection of a site that asks for nothing.
+      const maintenance = enableSubscribers
+        ? await req.payload.findGlobal({ slug: globalSlug, overrideAccess: true, depth: 0 })
+        : null
+      if (!maintenance || !isUnderMaintenance(maintenance) || !maintenance.showNewsletterForm) {
+        return Response.json({ error: 'Signups are closed' }, { status: 403 })
       }
 
       // The browser language ends up verbatim in the CSV export, so keep it to a
@@ -273,22 +341,16 @@ export function createNewsletterHandler(
       // rather than rejected: a signup must not fail on an exotic locale tag.
       const safeLanguage = language && /^[a-z]{2}(-[A-Z]{2})?$/.test(language) ? language : 'unknown'
 
-      if (enableSubscribers) {
-        // Check for duplicate
-        const existing = await req.payload.find({
-          collection: subscribersSlug as any,
-          where: { email: { equals: email } },
-          limit: 1,
-        })
+      // The answer must not tell the caller whether the address was already
+      // known: two distinct messages turned this public endpoint into an
+      // email-enumeration oracle.
+      if (await isSubscribed(req, subscribersSlug, email)) {
+        return Response.json({ success: true, message: NEWSLETTER_ACK })
+      }
 
-        // The answer must not tell the caller whether the address was already
-        // known: the two distinct messages turned this public endpoint into an
-        // email-enumeration oracle.
-        if (existing.totalDocs > 0) {
-          return Response.json({ success: true, message: NEWSLETTER_ACK })
-        }
-
+      try {
         await req.payload.create({
+          overrideAccess: true,
           collection: subscribersSlug as any,
           data: {
             email,
@@ -301,9 +363,13 @@ export function createNewsletterHandler(
             unsubscribeToken: crypto.randomUUID(),
           },
         })
+      } catch (error) {
+        // Two simultaneous signups: the unique index refused the second one.
+        if (!(await isSubscribed(req, subscribersSlug, email))) throw error
+        return Response.json({ success: true, message: NEWSLETTER_ACK })
       }
 
-      req.payload.logger.info(`[maintenance] Newsletter signup: ${email}`)
+      req.payload.logger.info('[maintenance] Newsletter signup recorded')
       return Response.json({ success: true, message: NEWSLETTER_ACK })
     } catch (error) {
       return Response.json({ error: 'Failed to register email' }, { status: 500 })
@@ -317,6 +383,7 @@ export function createNewsletterHandler(
 export function createSubscribersExportHandler(
   subscribersSlug: string = 'maintenance-subscribers',
   adminOptions: AdminAccessOptions = {},
+  basePath: string = '/maintenance',
 ): PayloadHandler {
   return async (req) => {
     if (!(await isMaintenanceAdmin(req, adminOptions))) {
@@ -329,6 +396,7 @@ export function createSubscribersExportHandler(
       let page = 1
       while (true) {
         const result = await req.payload.find({
+          overrideAccess: true,
           collection: subscribersSlug as any,
           limit: 500,
           page,
@@ -340,10 +408,29 @@ export function createSubscribersExportHandler(
         if (page > 100) break // safety limit
       }
 
-      const csvHeader = '\uFEFFemail,language,subscribedAt,ip\n'
+      // `serverURL` first: behind a proxy the request URL may carry an internal host.
+      const origin = req.payload.config.serverURL || new URL(req.url || '').origin
+      const apiRoute = req.payload.config.routes?.api ?? '/api'
+      const unsubscribeUrl = (token: unknown) =>
+        typeof token === 'string' && token
+          ? `${origin}${apiRoute}${basePath}/unsubscribe?token=${encodeURIComponent(token)}`
+          : ''
+
+      const csvHeader =
+        '\uFEFFemail,language,subscribedAt,ip,consentAt,consentSource,unsubscribeUrl\n'
       const csvRows = allDocs
         .map((s: any) =>
-          [csvCell(s.email), csvCell(s.language), csvCell(s.subscribedAt), csvCell(s.ip)].join(','),
+          [
+            s.email,
+            s.language,
+            s.subscribedAt,
+            s.ip,
+            s.consentAt,
+            s.consentSource,
+            unsubscribeUrl(s.unsubscribeToken),
+          ]
+            .map(csvCell)
+            .join(','),
         )
         .join('\n')
 
@@ -379,13 +466,14 @@ export function createStatsHandler(
       if (enableSubscribers) {
         // `limit: 0` in Payload means "no pagination", not "no document": it
         // loaded and hydrated the whole subscribers table just to read an int.
-        const subs = await req.payload.count({ collection: subscribersSlug as any })
+        const subs = await req.payload.count({ overrideAccess: true, collection: subscribersSlug as any })
         subscribersCount = subs.totalDocs
       }
 
       let recentHistory: any[] = []
       if (enableHistory) {
         const history = await req.payload.find({
+          overrideAccess: true,
           collection: historySlug as any,
           limit: 10,
           sort: '-timestamp',
@@ -408,6 +496,7 @@ export function createTrackViewHandler(
   trustProxy: boolean = true,
   trustedProxyHops: number = 1,
   analyticsIpMode: AnalyticsIpMode = 'anonymized',
+  globalSlug: string = 'maintenance',
 ): PayloadHandler {
   return async (req) => {
     // Rate limit: 30 requests per minute per IP. `trustProxy` was not forwarded
@@ -420,6 +509,14 @@ export function createTrackViewHandler(
     if (!global.allowed) return rateLimitResponse(global.retryAfter)
 
     try {
+      // Nothing to count while the site is open.
+      const maintenance = await req.payload.findGlobal({
+        slug: globalSlug,
+        overrideAccess: true,
+        depth: 0,
+      })
+      if (!isUnderMaintenance(maintenance)) return Response.json({ tracked: false })
+
       const body = await req.json?.() as { path?: string } | undefined
       const path = normalizeTrackedPath(body?.path)
 
@@ -434,6 +531,7 @@ export function createTrackViewHandler(
 
       // Fire-and-forget insert — don't await
       req.payload.create({
+        overrideAccess: true,
         collection: analyticsSlug as any,
         data: {
           path,
@@ -475,6 +573,7 @@ export function createAnalyticsHandler(
       }
 
       const allViews = await req.payload.find({
+        overrideAccess: true,
         collection: analyticsSlug as any,
         limit: 1000,
         page,
@@ -616,6 +715,8 @@ export function createScheduleCheckHandler(
           slug: globalSlug,
           data: { enabled: newState },
           overrideAccess: true,
+          req,
+          context: { maintenanceBySchedule: true },
         })
       }
 
@@ -633,7 +734,8 @@ export function createScheduleCheckHandler(
 }
 
 /**
- * Unsubscribe handler — removes subscriber by token (public, GET).
+ * Unsubscribe handler (public). GET asks for confirmation, so that a mail
+ * scanner following the link unsubscribes nobody; POST removes the subscriber.
  */
 export function createUnsubscribeHandler(
   subscribersSlug: string,
@@ -643,7 +745,7 @@ export function createUnsubscribeHandler(
   return async (req) => {
     // Rate limit: 10 requests per minute per IP to prevent DB enumeration
     const ip = getClientIP(req, trustProxy, trustedProxyHops)
-    const { allowed, retryAfter } = rateLimit(`unsubscribe:${ip}`, 10, 60_000)
+    const { allowed, retryAfter } = limitCaller('unsubscribe', ip, 10)
     if (!allowed) return rateLimitResponse(retryAfter)
 
     const url = new URL(req.url || '', 'http://localhost')
@@ -656,6 +758,7 @@ export function createUnsubscribeHandler(
     }
 
     const result = await req.payload.find({
+      overrideAccess: true,
       collection: subscribersSlug as any,
       where: { unsubscribeToken: { equals: token } },
       limit: 1,
@@ -665,17 +768,35 @@ export function createUnsubscribeHandler(
       return Response.json({ error: 'Invalid token' }, { status: 404 })
     }
 
+    if (req.method !== 'POST') {
+      // The token passed the UUID check above, so it is safe in an attribute.
+      return unsubscribePage(
+        `<p>Unsubscribe this address?<br><span lang="fr">Désinscrire cette adresse ?</span></p>` +
+          `<form method="post" action="?token=${token}"><button type="submit">Unsubscribe / Me désinscrire</button></form>`,
+      )
+    }
+
     await req.payload.delete({
+      overrideAccess: true,
       collection: subscribersSlug as any,
       id: result.docs[0].id,
     })
 
-    // Return a simple HTML page confirming unsubscription
-    return new Response(
-      '<html><body style="font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0f172a;color:#f8fafc"><div style="text-align:center"><h1>&#10003;</h1><p>You have been unsubscribed.</p></div></body></html>',
-      { status: 200, headers: { 'Content-Type': 'text/html' } },
+    return unsubscribePage(
+      `<h1>&#10003;</h1><p>You have been unsubscribed.<br><span lang="fr">Vous êtes désinscrit(e).</span></p>`,
     )
   }
+}
+
+function unsubscribePage(content: string): Response {
+  return new Response(
+    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+      '<meta name="robots" content="noindex,nofollow"><title>Unsubscribe</title><style>' +
+      'body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:1rem;text-align:center;font-family:system-ui,sans-serif;line-height:1.7;background:#0f172a;color:#f8fafc}' +
+      'button{font:inherit;font-weight:600;padding:.7rem 1.5rem;border:0;border-radius:.5rem;background:#2563eb;color:#fff;cursor:pointer}' +
+      `</style></head><body><main>${content}</main></body></html>`,
+    { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } },
+  )
 }
 
 /**

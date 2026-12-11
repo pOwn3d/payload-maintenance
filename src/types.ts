@@ -146,11 +146,13 @@ export interface MaintenancePluginConfig {
   /** Collection whose users may administer maintenance mode: toggle it, export
    *  subscribers, apply presets, read the global (default: the collection
    *  Payload uses for the admin panel, i.e. `config.admin.user`, so hosts that
-   *  renamed `users` keep working without configuring anything). */
+   *  renamed `users` keep working without configuring anything). When that
+   *  collection defines `access.admin`, the user must pass it too. */
   adminCollectionSlug?: string
 
   /** Custom authorization check for the admin-only endpoints and for the
-   *  maintenance global. Overrides `adminCollectionSlug` when provided — plug
+   *  maintenance global. Overrides `adminCollectionSlug` and the collection's
+   *  `access.admin` when provided — plug
    *  your own RBAC here (roles, tenants...). */
   adminAccess?: AdminAccessCheck
 
@@ -193,6 +195,13 @@ export interface MaintenancePluginConfig {
    *  on a timer weakens the file rather than improving it. Set it when the
    *  maintenance window is over and the list has served its purpose. */
   subscribersRetentionDays?: number
+
+  /** Set to `false` before removing the plugin: Payload then stops linking its
+   *  collections to the document locks (`payload_locked_documents_rels`).
+   *  Apply the schema (migration or dev push) before taking the plugin out —
+   *  on SQLite, removing it while the links exist breaks the database.
+   *  (default: true, Payload's own default) */
+  lockDocuments?: boolean
 
   /** Slug for the webhook logs collection (default: 'maintenance-webhook-logs') */
   webhookLogsSlug?: string

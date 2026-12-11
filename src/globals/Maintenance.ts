@@ -2,6 +2,7 @@ import type { FieldAccess, GlobalConfig } from 'payload'
 import type { MaintenancePluginConfig } from '../types.js'
 import { isMaintenanceAdmin } from '../utils/access.js'
 import { assertPublicHttpUrl } from '../utils/ssrf.js'
+import { disarmSchedule } from '../utils/schedule.js'
 
 export function createMaintenanceGlobal(
   pluginConfig: MaintenancePluginConfig = {},
@@ -15,6 +16,8 @@ export function createMaintenanceGlobal(
   const enableScheduling = pluginConfig.enableScheduling !== false
   const historySlug = pluginConfig.historySlug ?? 'maintenance-history'
   const enableHistory = pluginConfig.enableHistory !== false
+  // Without the collection there is nowhere to keep a signup: hide the settings.
+  const noSubscribers = pluginConfig.enableSubscribers === false
   const webhookLogsSlug = pluginConfig.webhookLogsSlug ?? 'maintenance-webhook-logs'
   const allowedWebhookHosts = pluginConfig.allowedWebhookHosts
   const adminOptions = {
@@ -41,57 +44,74 @@ export function createMaintenanceGlobal(
       update: ({ req }) => isMaintenanceAdmin(req, adminOptions),
     },
     hooks: {
+      beforeChange: [
+        // Switching `enabled` in the settings form or through the API is a choice
+        // by hand too. The schedule's own writes are not.
+        ({ data, originalDoc, req }) => {
+          if (req.context.maintenanceBySchedule) return data
+          if (Boolean(data.enabled) === Boolean(originalDoc?.enabled)) return data
+          return { ...data, ...disarmSchedule({ ...originalDoc, ...data }) }
+        },
+      ],
       afterChange: [
         async ({ doc, previousDoc, req }) => {
-          // Log history on toggle
-          if (enableHistory && doc.enabled !== previousDoc?.enabled) {
-            try {
-              const action = doc.enabled ? 'activated' : 'deactivated'
-              const triggeredBy = req.user?.email || 'system'
+          // Log history on toggle. The button also counts when the stored value
+          // does not move: it then ends or overrides a window no cron had saved.
+          const switched = doc.enabled !== previousDoc?.enabled || req.context.maintenanceToggle
+          if (switched) {
+            const action = doc.enabled ? 'activated' : 'deactivated'
+            const triggeredBy = req.user?.email || 'system'
 
-              // Calculate duration if deactivating
-              let duration: string | undefined
-              if (!doc.enabled && previousDoc?.enabled) {
-                const lastActivation = await req.payload.find({
+            // The history and the webhooks are separate features: neither
+            // switching the first off nor a failed write may silence the second.
+            if (enableHistory) {
+              try {
+                // Calculate duration if deactivating
+                let duration: string | undefined
+                if (!doc.enabled && previousDoc?.enabled) {
+                  const lastActivation = await req.payload.find({
+                    overrideAccess: true,
+                    collection: historySlug as any,
+                    where: { action: { equals: 'activated' } },
+                    sort: '-timestamp',
+                    limit: 1,
+                  })
+                  if (lastActivation.docs[0]?.timestamp) {
+                    const start = new Date(lastActivation.docs[0].timestamp as string).getTime()
+                    const end = Date.now()
+                    const diffMs = end - start
+                    const hours = Math.floor(diffMs / 3600000)
+                    const minutes = Math.floor((diffMs % 3600000) / 60000)
+                    duration = hours > 0 ? `${hours}h ${minutes}min` : `${minutes}min`
+                  }
+                }
+
+                await req.payload.create({
+                  overrideAccess: true,
                   collection: historySlug as any,
-                  where: { action: { equals: 'activated' } },
-                  sort: '-timestamp',
-                  limit: 1,
-                })
-                if (lastActivation.docs[0]?.timestamp) {
-                  const start = new Date(lastActivation.docs[0].timestamp as string).getTime()
-                  const end = Date.now()
-                  const diffMs = end - start
-                  const hours = Math.floor(diffMs / 3600000)
-                  const minutes = Math.floor((diffMs % 3600000) / 60000)
-                  duration = hours > 0 ? `${hours}h ${minutes}min` : `${minutes}min`
-                }
-              }
-
-              await req.payload.create({
-                collection: historySlug as any,
-                data: {
-                  action,
-                  triggeredBy,
-                  timestamp: new Date().toISOString(),
-                  duration,
-                  details: {
-                    template: doc.template,
-                    messagesCount: doc.messages?.length || 0,
+                  data: {
+                    action,
+                    triggeredBy,
+                    timestamp: new Date().toISOString(),
+                    duration,
+                    details: {
+                      template: doc.template,
+                      messagesCount: doc.messages?.length || 0,
+                    },
                   },
-                },
-              })
-
-              // Fire webhooks with retry and logging
-              const webhooks = doc.webhooks as any[]
-              if (webhooks?.length) {
-                for (const webhook of webhooks) {
-                  if (!webhook.enabled || !webhook.url) continue
-                  fireWebhook(webhook, action, triggeredBy, req.payload.logger, req.payload, webhookLogsSlug, historySlug, allowedWebhookHosts).catch(() => {})
-                }
+                })
+              } catch (e) {
+                req.payload.logger.error(`[maintenance] History error: ${e}`)
               }
-            } catch (e) {
-              req.payload.logger.error(`[maintenance] History/webhook error: ${e}`)
+            }
+
+            // Fire webhooks with retry and logging
+            const webhooks = doc.webhooks as any[]
+            if (webhooks?.length) {
+              for (const webhook of webhooks) {
+                if (!webhook.enabled || !webhook.url) continue
+                fireWebhook(webhook, action, triggeredBy, req.payload.logger, req.payload, webhookLogsSlug, historySlug, allowedWebhookHosts).catch(() => {})
+              }
             }
           }
         },
@@ -512,20 +532,21 @@ export function createMaintenanceGlobal(
                 type: 'checkbox',
                 label: { en: 'Show notification signup form', fr: 'Afficher le formulaire de notification' },
                 defaultValue: false,
+                admin: { hidden: noSubscribers },
               },
               {
                 name: 'newsletterPlaceholder',
                 type: 'text',
                 label: { en: 'Email placeholder', fr: 'Placeholder email' },
                 defaultValue: 'votre@email.com',
-                admin: { condition: (_: any, siblingData: any) => siblingData?.showNewsletterForm },
+                admin: { hidden: noSubscribers, condition: (_: any, siblingData: any) => siblingData?.showNewsletterForm },
               },
               {
                 name: 'newsletterButtonLabel',
                 type: 'text',
                 label: { en: 'Submit button label', fr: 'Libelle du bouton' },
                 defaultValue: 'Me notifier',
-                admin: { condition: (_: any, siblingData: any) => siblingData?.showNewsletterForm },
+                admin: { hidden: noSubscribers, condition: (_: any, siblingData: any) => siblingData?.showNewsletterForm },
               },
             ],
           },
@@ -581,7 +602,7 @@ export function createMaintenanceGlobal(
                     {
                       name: 'timezone',
                       type: 'text' as const,
-                      label: { en: 'Timezone', fr: 'Fuseau horaire' },
+                      label: { en: 'Timezone (informative)', fr: 'Fuseau horaire (indicatif)' },
                       validate: (value: string | null | undefined) => {
                         if (!value) return true
                         try {
@@ -594,8 +615,8 @@ export function createMaintenanceGlobal(
                       admin: {
                         placeholder: 'Europe/Paris',
                         description: {
-                          en: 'IANA timezone for scheduled dates (e.g. Europe/Paris, America/New_York). Leave empty for UTC.',
-                          fr: 'Fuseau horaire IANA pour les dates planifiees (ex. Europe/Paris, America/New_York). Laisser vide pour UTC.',
+                          en: 'Does not move the window: scheduled dates are exact instants, entered in your browser\'s local time. Optional IANA name (e.g. Europe/Paris).',
+                          fr: 'Ne decale pas la fenetre : les dates planifiees sont des instants exacts, saisis a l\'heure locale de votre navigateur. Nom IANA facultatif (ex. Europe/Paris).',
                         },
                       },
                     },
@@ -607,14 +628,26 @@ export function createMaintenanceGlobal(
                           type: 'checkbox' as const,
                           label: { en: 'Auto-enable at scheduled start', fr: 'Activer auto au debut planifie' },
                           defaultValue: false,
-                          admin: { width: '50%' },
+                          admin: {
+                            width: '50%',
+                            description: {
+                              en: 'Unticked if maintenance is switched off by hand during the window',
+                              fr: 'Se decoche si la maintenance est coupee a la main pendant la fenetre',
+                            },
+                          },
                         },
                         {
                           name: 'autoDisable',
                           type: 'checkbox' as const,
                           label: { en: 'Auto-disable at scheduled end', fr: 'Desactiver auto a la fin planifiee' },
                           defaultValue: false,
-                          admin: { width: '50%' },
+                          admin: {
+                            width: '50%',
+                            description: {
+                              en: 'Unticked if maintenance is switched on by hand after the end',
+                              fr: 'Se decoche si la maintenance est activee a la main apres la fin',
+                            },
+                          },
                         },
                       ],
                     },
@@ -770,6 +803,26 @@ export function createMaintenanceGlobal(
   }
 }
 
+/** A webhook URL is a bearer credential: only its host may reach the logs. */
+function webhookHost(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return '(invalid URL)'
+  }
+}
+
+/** Some `fetch` errors repeat the whole URL, as typed or as normalised. */
+function hideWebhookUrl(message: string, url: string): string {
+  const spellings = [url]
+  try {
+    spellings.push(new URL(url).href)
+  } catch {
+    /* not a URL: only the typed form can appear */
+  }
+  return spellings.reduce((text, spelling) => text.split(spelling).join(webhookHost(url)), message)
+}
+
 // Webhook helper with exponential backoff retry (max 3 attempts)
 export async function fireWebhook(
   webhook: { type: string; url: string },
@@ -808,10 +861,11 @@ export async function fireWebhook(
     lookup,
   })
   if (!guard.ok) {
-    logger.error(`[maintenance] Webhook target refused (${guard.reason}): ${webhook.url}`)
+    logger.error(`[maintenance] Webhook target refused (${guard.reason}): ${webhookHost(webhook.url)}`)
     if (payload && webhookLogsSlug) {
       payload
         .create({
+          overrideAccess: true,
           collection: webhookLogsSlug,
           data: {
             webhookUrl: webhook.url,
@@ -847,7 +901,7 @@ export async function fireWebhook(
       if (!recheck.ok) {
         lastResponseBody = `Refused before retry: ${recheck.reason}`
         logger.error(
-          `[maintenance] Webhook target refused before retry ${attempt} (${recheck.reason}): ${webhook.url}`,
+          `[maintenance] Webhook target refused before retry ${attempt} (${recheck.reason}): ${webhookHost(webhook.url)}`,
         )
         break
       }
@@ -886,6 +940,7 @@ export async function fireWebhook(
         // Log success to webhook logs collection
         if (payload && webhookLogsSlug) {
           payload.create({
+            overrideAccess: true,
             collection: webhookLogsSlug,
             data: {
               webhookUrl: webhook.url,
@@ -906,7 +961,9 @@ export async function fireWebhook(
 
       logger.warn(`[maintenance] Webhook attempt ${attempt}/${maxAttempts} failed with status ${res.status}: ${webhook.type}`)
     } catch (e) {
-      logger.warn(`[maintenance] Webhook attempt ${attempt}/${maxAttempts} error: ${e}`)
+      logger.warn(
+        `[maintenance] Webhook attempt ${attempt}/${maxAttempts} error: ${hideWebhookUrl(String(e), webhook.url)}`,
+      )
       lastResponseBody = String(e)
     } finally {
       clearTimeout(timeout)
@@ -920,11 +977,14 @@ export async function fireWebhook(
 
   // All retries failed
   if (!success) {
-    logger.error(`[maintenance] Webhook failed after ${maxAttempts} attempts: ${webhook.type} → ${webhook.url}`)
+    logger.error(
+      `[maintenance] Webhook failed after ${maxAttempts} attempts: ${webhook.type} → ${webhookHost(webhook.url)}`,
+    )
 
     // Log failure to webhook logs collection
     if (payload && webhookLogsSlug) {
       payload.create({
+        overrideAccess: true,
         collection: webhookLogsSlug,
         data: {
           webhookUrl: webhook.url,
@@ -942,6 +1002,7 @@ export async function fireWebhook(
     // Log failure to maintenance history collection
     if (payload && historySlug) {
       payload.create({
+        overrideAccess: true,
         collection: historySlug,
         data: {
           action: 'webhook-failed',

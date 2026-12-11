@@ -41,6 +41,20 @@ describe('plugin — câblage de l autorisation vers les collections', () => {
     expect(await call(global?.access?.read, { collection: 'customers' })).toBe(false)
   })
 
+  it('detache ses collections des verrous de documents seulement sur demande', async () => {
+    // `lockDocuments: false` prepare une desinstallation. Par defaut rien ne
+    // change (aucune migration a la mise a jour), et les collections de l hote
+    // ne sont jamais touchees.
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const host = () =>
+      ({ ...baseConfig(), collections: [{ slug: 'posts', fields: [] }] }) as unknown as Config
+    const locks = async (options: { lockDocuments?: boolean }) =>
+      ((await maintenancePlugin(options)(host())).collections ?? []).map((c) => c.lockDocuments)
+
+    expect(await locks({})).toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(await locks({ lockDocuments: false })).toEqual([undefined, false, false, false, false])
+  })
+
   it('propage un adminAccess personnalisé jusqu aux collections', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const config = (await maintenancePlugin({
@@ -51,6 +65,25 @@ describe('plugin — câblage de l autorisation vers les collections', () => {
       expect(await call(collection.access?.read, { collection: 'ops' })).toBe(true)
       expect(await call(collection.access?.read, { collection: 'users' })).toBe(false)
     }
+  })
+
+  it('transmet adminAccess a /status, qui reserve les reglages hors maintenance', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const config = (await maintenancePlugin({
+      adminAccess: ({ req }) => (req.user as unknown as { role?: string })?.role === 'ops',
+    })(baseConfig())) as Config
+    const status = (config.endpoints ?? []).find((e) => e.path === '/maintenance/status')!
+    const read = async (role: string) =>
+      (await (
+        await status.handler({
+          headers: new Headers({ 'x-forwarded-for': `198.18.0.${role.length}` }),
+          user: { collection: 'users', role },
+          payload: { findGlobal: async () => ({ enabled: false }) },
+        } as unknown as PayloadRequest)
+      ).json()) as Record<string, unknown>
+
+    expect(await read('ops')).toHaveProperty('template')
+    expect(await read('editor')).not.toHaveProperty('template')
   })
 
   it('transmet la garde admin a la vue /admin/maintenance', async () => {

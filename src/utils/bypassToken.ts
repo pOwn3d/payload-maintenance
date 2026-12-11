@@ -67,6 +67,30 @@ export async function verifyBypassToken(
   return timingSafeEqualString(await hmac(secret, exp), signature)
 }
 
+/** Header carrying the middleware's proof that a status call is its own. */
+export const INTERNAL_TICKET_HEADER = 'x-maintenance-internal'
+
+/**
+ * Same `<expiry>.<hmac>` form, in its own signing domain so that a ticket can
+ * never be replayed as a bypass cookie. Signed with the Payload secret, which
+ * the middleware and the API share through the environment.
+ */
+export async function signInternalTicket(secret: string, expiresAt: number): Promise<string> {
+  const exp = String(Math.floor(expiresAt))
+  return `${exp}.${await hmac(secret, `internal:${exp}`)}`
+}
+
+export async function verifyInternalTicket(
+  secret: string | undefined,
+  ticket: string | null,
+  now: number = Date.now(),
+): Promise<boolean> {
+  if (!secret || !ticket) return false
+  const [exp = '', signature = ''] = ticket.split('.')
+  if (!/^\d{1,15}$/.test(exp) || !signature || Number(exp) <= now) return false
+  return timingSafeEqualString(await hmac(secret, `internal:${exp}`), signature)
+}
+
 /** SHA-256 (hex) — used to keep raw auth tokens out of the middleware cache. */
 export async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value))

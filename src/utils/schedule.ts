@@ -61,3 +61,16 @@ export function getEffectiveEnabled(opts: {
   const override = checkScheduleState(opts)
   return override ?? opts.enabled
 }
+
+/**
+ * A choice made by hand outranks the window: returns the automation to switch
+ * off so that the schedule does not undo this choice right away. A window that
+ * contradicts nothing yet (not started, still running its course) stays armed.
+ */
+export function disarmSchedule(
+  chosen: Parameters<typeof checkScheduleState>[0],
+): { autoEnable?: false; autoDisable?: false } {
+  const override = checkScheduleState(chosen)
+  if (override === null) return {}
+  return override ? { autoEnable: false } : { autoDisable: false }
+}

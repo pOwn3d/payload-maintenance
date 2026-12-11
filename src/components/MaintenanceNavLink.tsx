@@ -6,6 +6,7 @@ import React, { useEffect, useState } from 'react'
 // @ts-ignore — next is a peer dependency
 import { usePathname } from 'next/navigation'
 import { MaintenanceErrorBoundary } from './ErrorBoundary.js'
+import { trimRoute } from '../utils/routes.js'
 
 interface NavItem {
   href: string
@@ -13,11 +14,14 @@ interface NavItem {
   icon: React.ReactNode
 }
 
-interface PluginConfig {
-  globalSlug: string
-  subscribersSlug: string
-  historySlug: string
-  basePath: string
+export interface MaintenanceNavLinkProps {
+  adminRoute?: string
+  /** `false` when the dashboard view is not registered. */
+  dashboard?: boolean
+  globalSlug?: string
+  /** `null` when the collection is switched off. */
+  subscribersSlug?: string | null
+  historySlug?: string | null
 }
 
 const svgProps = {
@@ -77,39 +81,20 @@ function useNavLang(): string {
   return lang
 }
 
-// Default slugs used until the config endpoint responds
-const defaultConfig: PluginConfig = {
-  globalSlug: 'maintenance',
-  subscribersSlug: 'maintenance-subscribers',
-  historySlug: 'maintenance-history',
-  basePath: '/maintenance',
-}
-
-function MaintenanceNavLinkInner() {
+function MaintenanceNavLinkInner({
+  adminRoute = '/admin',
+  dashboard = true,
+  globalSlug = 'maintenance',
+  subscribersSlug = 'maintenance-subscribers',
+  historySlug = 'maintenance-history',
+}: MaintenanceNavLinkProps) {
   const pathname = usePathname()
   const lang = useNavLang()
   const t = translations[lang] || translations.en
-  const [cfg, setCfg] = useState<PluginConfig>(defaultConfig)
+  const adminPrefix = trimRoute(adminRoute)
 
-  useEffect(() => {
-    // Fetch actual plugin config so slugs stay in sync with plugin options
-    fetch('/api/maintenance/config')
-      .then((res) => {
-        if (res.ok) return res.json()
-        return null
-      })
-      .then((data) => {
-        if (data) setCfg(data)
-      })
-      .catch((err) => {
-        console.warn('[maintenance] Failed to fetch plugin config for nav', err)
-      })
-  }, [])
-
-  const adminPrefix = pathname?.match(/^(\/[^/]+)\//)?.[1] || '/admin'
-
-  const items: NavItem[] = [
-    {
+  const all: Array<NavItem | false | null> = [
+    dashboard && {
       href: `${adminPrefix}/maintenance`,
       label: t.dashboard,
       icon: (
@@ -119,8 +104,8 @@ function MaintenanceNavLinkInner() {
         </svg>
       ),
     },
-    {
-      href: `${adminPrefix}/collections/${cfg.subscribersSlug}`,
+    subscribersSlug !== null && {
+      href: `${adminPrefix}/collections/${subscribersSlug}`,
       label: t.subscribers,
       icon: (
         <svg {...svgProps}>
@@ -131,8 +116,8 @@ function MaintenanceNavLinkInner() {
         </svg>
       ),
     },
-    {
-      href: `${adminPrefix}/collections/${cfg.historySlug}`,
+    historySlug !== null && {
+      href: `${adminPrefix}/collections/${historySlug}`,
       label: t.history,
       icon: (
         <svg {...svgProps}>
@@ -143,7 +128,7 @@ function MaintenanceNavLinkInner() {
       ),
     },
     {
-      href: `${adminPrefix}/globals/${cfg.globalSlug}`,
+      href: `${adminPrefix}/globals/${globalSlug}`,
       label: t.settings,
       icon: (
         <svg {...svgProps}>
@@ -153,6 +138,7 @@ function MaintenanceNavLinkInner() {
       ),
     },
   ]
+  const items = all.filter((item): item is NavItem => Boolean(item))
 
   return (
     <div style={{ paddingTop: 8, marginTop: 8, borderTop: '1px solid var(--theme-elevation-200)' }}>
@@ -211,10 +197,10 @@ function MaintenanceNavLinkInner() {
  * panel wedged into the sidebar of every single page would be a worse outcome
  * than a missing maintenance link.
  */
-export function MaintenanceNavLink() {
+export function MaintenanceNavLink(props: MaintenanceNavLinkProps = {}) {
   return (
     <MaintenanceErrorBoundary boundaryName="MaintenanceNavLink" fallback={null}>
-      <MaintenanceNavLinkInner />
+      <MaintenanceNavLinkInner {...props} />
     </MaintenanceErrorBoundary>
   )
 }

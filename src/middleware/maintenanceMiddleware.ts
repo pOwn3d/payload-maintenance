@@ -1,9 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { checkScheduleState } from '../utils/schedule.js'
 import { resolveClientIP } from '../utils/clientIp.js'
+import { trimRoute } from '../utils/routes.js'
 import {
+  INTERNAL_TICKET_HEADER,
   sha256Hex,
   signBypassToken,
+  signInternalTicket,
   timingSafeEqualString,
   verifyBypassToken,
 } from '../utils/bypassToken.js'
@@ -20,6 +23,11 @@ export interface MaintenanceMiddlewareConfig {
 
   /** Cookie name for bypass (default: 'maintenance-bypass') */
   bypassCookieName?: string
+
+  /** Payload `routes.api` of the host (default: '/api'). The defaults of
+   *  `statusEndpoint`, `maintenancePagePath` and `excludedPaths` follow it, as
+   *  does the `/me` call of the auth bypass. */
+  apiRoute?: string
 
   /** Endpoint path to check maintenance status (default: '/api/maintenance/status') */
   statusEndpoint?: string
@@ -65,6 +73,12 @@ export interface MaintenanceMiddlewareConfig {
 
   /** Lifetime of the bypass cookie in seconds (default: 86400). */
   bypassCookieMaxAge?: number
+
+  /** What to do while the status has never been read, e.g. a new instance whose
+   *  database is down: `false` (default) serves the site, `true` serves the
+   *  maintenance page. Once a status has been read, the last one is kept
+   *  whatever this says. */
+  failClosed?: boolean
 }
 
 interface CachedStatus {
@@ -77,11 +91,17 @@ interface CachedStatus {
 }
 
 let cachedStatus: CachedStatus | null = null
+/** The status call in flight: concurrent requests wait for it instead of adding theirs. */
+let pendingStatus: Promise<CachedStatus> | null = null
+
+/** A call that never answers must not hold every later request behind it. */
+const STATUS_TIMEOUT_MS = 30_000
+const INTERNAL_TICKET_LIFETIME_MS = 60_000
 
 /** Last-resort state when the status endpoint has never answered successfully. */
-function coldStartStatus(now: number): CachedStatus {
+function coldStartStatus(now: number, failClosed: boolean): CachedStatus {
   return {
-    enabled: false,
+    enabled: failClosed,
     excludedRoutes: [],
     authBypass: true,
     isAuthenticated: false,
@@ -94,15 +114,39 @@ async function fetchMaintenanceStatus(
   origin: string,
   statusEndpoint: string,
   cacheDuration: number,
+  failClosed: boolean,
 ): Promise<CachedStatus> {
-  const now = Date.now()
-  if (cachedStatus && now - cachedStatus.timestamp < cacheDuration * 1000) {
+  if (cachedStatus && Date.now() - cachedStatus.timestamp < cacheDuration * 1000) {
     return cachedStatus
   }
 
+  pendingStatus ??= readMaintenanceStatus(origin, statusEndpoint, failClosed).finally(() => {
+    pendingStatus = null
+  })
+  return pendingStatus
+}
+
+async function readMaintenanceStatus(
+  origin: string,
+  statusEndpoint: string,
+  failClosed: boolean,
+): Promise<CachedStatus> {
+  const now = Date.now()
   try {
+    const secret = process.env.PAYLOAD_SECRET
     const res = await fetch(`${origin}${statusEndpoint}`, {
       cache: 'no-store',
+      signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+      ...(secret
+        ? {
+            headers: {
+              [INTERNAL_TICKET_HEADER]: await signInternalTicket(
+                secret,
+                now + INTERNAL_TICKET_LIFETIME_MS,
+              ),
+            },
+          }
+        : {}),
     } as RequestInit)
     // A non-2xx answer (503 when the database is down, 429 under rate limiting)
     // still parses as JSON, so an unchecked res.json() used to be read as
@@ -139,7 +183,7 @@ async function fetchMaintenanceStatus(
     // The stale entry is returned as-is (its timestamp is not refreshed), so the
     // next request retries the endpoint rather than caching the failure.
     console.warn(`[maintenance] Status check failed, keeping last known state: ${error}`)
-    return cachedStatus ?? coldStartStatus(now)
+    return cachedStatus ?? coldStartStatus(now, failClosed)
   }
 }
 
@@ -249,6 +293,7 @@ async function validateAuthToken(
   authCookieName: string,
   /** '' when no address can be attributed to the caller — see the throttle note. */
   clientIP: string,
+  apiRoute: string,
 ): Promise<boolean> {
   if (!looksLikeAuthToken(token)) return false
 
@@ -277,8 +322,11 @@ async function validateAuthToken(
     // stops a customer/member account from bypassing maintenance mode.
     // The cookie must be echoed back under its configured name: a host with a
     // custom cookiePrefix was silently losing the bypass.
-    const meRes = await fetch(`${origin}/api/${usersCollectionSlug}/me`, {
-      headers: { Cookie: `${authCookieName}=${token}` },
+    // The token also travels as `Authorization`: with `serverURL` or `csrf` set,
+    // Payload ignores a cookie that comes without `Origin` or `Sec-Fetch-Site`,
+    // which a server-side call has neither of.
+    const meRes = await fetch(`${origin}${apiRoute}/${usersCollectionSlug}/me`, {
+      headers: { Authorization: `JWT ${token}`, Cookie: `${authCookieName}=${token}` },
       cache: 'no-store',
     } as RequestInit)
     if (meRes.ok) {
@@ -348,6 +396,79 @@ function recordFailure(key: string, windowMs: number): void {
   entry.count++
 }
 
+/** A page endpoint that never answers must not hold visitors for long. */
+const PAGE_TIMEOUT_MS = 10_000
+
+/** Served when the page endpoint answers anything else than an HTML page. */
+const FALLBACK_PAGE = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Site under maintenance</title>
+<style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:1rem;text-align:center;font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc}</style>
+</head>
+<body>
+<h1>Site under maintenance</h1>
+<p>We will be back soon.</p>
+<p lang="fr">Site en maintenance, nous revenons bientôt.</p>
+</body>
+</html>`
+
+/** The page endpoint answers 503 itself; any custom one may answer 200. */
+async function readMaintenancePage(pageUrl: string): Promise<string> {
+  try {
+    const res = await fetch(pageUrl, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
+    } as RequestInit)
+    const isPage =
+      (res.status === 200 || res.status === 503) &&
+      Boolean(res.headers.get('content-type')?.includes('text/html'))
+    if (!isPage) {
+      throw new Error(`HTTP ${res.status} ${res.headers.get('content-type') ?? ''}`.trim())
+    }
+    return await res.text()
+  } catch (error) {
+    console.warn(`[maintenance] Page endpoint failed, serving the fallback page: ${error}`)
+    return FALLBACK_PAGE
+  }
+}
+
+/**
+ * The page is the same for every visitor, so it is read once per `cacheDuration`
+ * (a failure included), and concurrent requests share that read.
+ */
+function createPageReader(cacheDuration: number) {
+  let cached: { html: string; timestamp: number } | null = null
+  let pending: Promise<string> | null = null
+
+  return (pageUrl: string): Promise<string> => {
+    if (cached && Date.now() - cached.timestamp < cacheDuration * 1000) {
+      return Promise.resolve(cached.html)
+    }
+    pending ??= readMaintenancePage(pageUrl)
+      .then((html) => {
+        cached = { html, timestamp: Date.now() }
+        return html
+      })
+      .finally(() => {
+        pending = null
+      })
+    return pending
+  }
+}
+
+/** Crawlers must keep reading these: a 503 on robots.txt suspends the crawl. */
+const CRAWLER_FILES = /^\/robots\.txt$|\/[^/]*sitemap[^/]*\.xml$|\/sitemap\/[^/]+\.xml$/
+
+/**
+ * `.js` is left out: Next serves its scripts under `/_next`, and a dynamic route
+ * would otherwise render a page for any path ending in `.js`.
+ */
+const STATIC_FILES = /\.(ico|png|jpg|jpeg|gif|svg|webp|css|woff|woff2|ttf|eot|mp4|webm|webmanifest|lottie)$/
+
 /**
  * Creates a Next.js middleware handler for maintenance mode.
  *
@@ -374,11 +495,12 @@ export function matchesPathPrefix(pathname: string, prefix: string): boolean {
 }
 
 export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig = {}) {
-  const excludedPaths = config.excludedPaths ?? ['/admin', '/api']
+  const apiRoute = trimRoute(config.apiRoute ?? '/api')
+  const excludedPaths = config.excludedPaths ?? ['/admin', apiRoute]
   const cacheDuration = config.cacheDuration ?? 10
   const bypassCookieName = config.bypassCookieName ?? 'maintenance-bypass'
-  const statusEndpoint = config.statusEndpoint ?? '/api/maintenance/status'
-  const maintenancePagePath = config.maintenancePagePath ?? '/api/maintenance/page'
+  const statusEndpoint = config.statusEndpoint ?? `${apiRoute}/maintenance/status`
+  const maintenancePagePath = config.maintenancePagePath ?? `${apiRoute}/maintenance/page`
   const enableAuthBypass = config.authBypass !== false
   const authCookieName = config.authCookieName ?? 'payload-token'
   const usersCollectionSlug = config.usersCollectionSlug ?? 'users'
@@ -388,6 +510,7 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
   const trustProxy = config.trustProxy !== false
   const trustedProxyHops = Math.max(1, Math.floor(config.trustedProxyHops ?? 1))
   const bypassCookieMaxAge = Math.max(60, Math.floor(config.bypassCookieMaxAge ?? 60 * 60 * 24))
+  const failClosed = config.failClosed === true
 
   if (allowedIPs.length > 0 && !trustProxy) {
     console.warn(
@@ -396,6 +519,8 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
         'behind a proxy that rewrites x-forwarded-for and set trustedProxyHops instead.',
     )
   }
+
+  const readPage = createPageReader(cacheDuration)
 
   return async (request: NextRequest): Promise<NextResponse | null> => {
     const { pathname } = request.nextUrl
@@ -407,31 +532,34 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
       return null
     }
 
-    // Never block static assets
-    if (
-      pathname.startsWith('/_next') ||
-      pathname.startsWith('/favicon') ||
-      pathname.match(/\.(ico|png|jpg|jpeg|gif|svg|webp|css|js|woff|woff2|ttf|eot|mp4|webm)$/)
-    ) {
+    // Never block static assets nor what crawlers read
+    if (pathname.startsWith('/_next') || STATIC_FILES.test(pathname) || CRAWLER_FILES.test(pathname)) {
       return null
     }
 
-    // Never block the maintenance page API endpoint itself
-    if (pathname === maintenancePagePath) {
+    // Never block the two endpoints this middleware calls itself: gating the
+    // status call would make it wait for its own answer.
+    if (pathname === maintenancePagePath || pathname === statusEndpoint) {
       return null
     }
 
-    // Rewrite /maintenance to the API endpoint (so preview iframe and direct access work)
+    const origin = config.apiUrl || request.nextUrl.origin
+    const status = await fetchMaintenanceStatus(
+      origin,
+      statusEndpoint,
+      cacheDuration,
+      failClosed,
+    )
+
+    // With maintenance off, `/maintenance` belongs to the site like any route.
+    if (!status.enabled) return null
+
+    // Rewrite /maintenance to the API endpoint, so direct access shows the page
     if (pathname === '/maintenance') {
       const url = new URL(maintenancePagePath, request.nextUrl.origin)
       url.search = request.nextUrl.search // forward ?preview=true etc.
       return NextResponse.rewrite(url)
     }
-
-    const origin = config.apiUrl || request.nextUrl.origin
-    const status = await fetchMaintenanceStatus(origin, statusEndpoint, cacheDuration)
-
-    if (!status.enabled) return null
 
     // One resolution of the caller's address for the whole request: the auth
     // throttle, the `?bypass=` throttle and the allow-list must not disagree on
@@ -452,6 +580,7 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
           usersCollectionSlug,
           authCookieName,
           clientIP,
+          apiRoute,
         )
         if (isValid) return null
       }
@@ -519,37 +648,26 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
     }
 
     // Fetch the standalone HTML maintenance page from the endpoint
-    try {
-      const pageUrl = `${origin}${maintenancePagePath}`
-      const pageRes = await fetch(pageUrl, { cache: 'no-store' } as RequestInit)
-      const html = await pageRes.text()
+    const html = await readPage(`${origin}${maintenancePagePath}`)
 
-      const response = new NextResponse(html, {
-        status: return503 ? 503 : 200,
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store, no-cache, must-revalidate',
-          'X-Robots-Tag': 'noindex',
-        },
-      })
+    const response = new NextResponse(html, {
+      status: return503 ? 503 : 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'X-Robots-Tag': 'noindex',
+      },
+    })
 
-      // SEO: Retry-After header
-      if (status.estimatedEnd) {
-        const end = new Date(status.estimatedEnd)
-        const seconds = Math.max(0, Math.floor((end.getTime() - Date.now()) / 1000))
-        response.headers.set('Retry-After', String(seconds))
-      } else {
-        response.headers.set('Retry-After', '3600')
-      }
-
-      return response
-    } catch {
-      // Fallback: rewrite to /maintenance if the page endpoint fails
-      const maintenanceUrl = new URL('/maintenance', request.nextUrl.origin)
-      maintenanceUrl.searchParams.set('from', pathname)
-      return NextResponse.rewrite(maintenanceUrl, {
-        status: return503 ? 503 : undefined,
-      })
+    // SEO: Retry-After header
+    if (status.estimatedEnd) {
+      const end = new Date(status.estimatedEnd)
+      const seconds = Math.max(0, Math.floor((end.getTime() - Date.now()) / 1000))
+      response.headers.set('Retry-After', String(seconds))
+    } else {
+      response.headers.set('Retry-After', '3600')
     }
+
+    return response
   }
 }

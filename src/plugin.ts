@@ -45,6 +45,7 @@ import {
 import { createMaintenancePageHandler } from './endpoints/page.js'
 import { createPresetsListHandler, createApplyPresetHandler } from './endpoints/presets.js'
 import { translations } from './translations/index.js'
+import { trimRoute } from './utils/routes.js'
 
 /** Slug of the Payload Jobs task registered when the host runs the job system. */
 export const RETENTION_TASK_SLUG = 'maintenance-retention-purge'
@@ -76,7 +77,9 @@ export const maintenancePlugin =
     }
     const webhookLogsSlug = pluginConfig.webhookLogsSlug ?? 'maintenance-webhook-logs'
     const mediaSlug = pluginConfig.mediaCollectionSlug ?? 'media'
-    const excludedPaths = pluginConfig.excludedPaths ?? ['/admin', '/api']
+    const adminRoute = incomingConfig.routes?.admin ?? '/admin'
+    const apiRoute = incomingConfig.routes?.api ?? '/api'
+    const excludedPaths = pluginConfig.excludedPaths ?? [adminRoute, apiRoute]
     const adminOptions = {
       adminCollectionSlug: pluginConfig.adminCollectionSlug,
       adminAccess: pluginConfig.adminAccess,
@@ -152,6 +155,7 @@ export const maintenancePlugin =
 
     // 3. Add collections
     config.collections = config.collections || []
+    const hostCollectionCount = config.collections.length
 
     if (enableSubscribers) {
       config.collections = [
@@ -180,6 +184,13 @@ export const maintenancePlugin =
       createWebhookLogsCollection(webhookLogsSlug, adminOptions),
     ]
 
+    // Preparation step of an uninstall, see `lockDocuments` in types.ts.
+    if (pluginConfig.lockDocuments === false) {
+      config.collections = config.collections.map((collection, index) =>
+        index < hostCollectionCount ? collection : { ...collection, lockDocuments: false },
+      )
+    }
+
     // 4. Add API endpoints
     config.endpoints = [
       ...(config.endpoints || []),
@@ -192,6 +203,8 @@ export const maintenancePlugin =
           mediaSlug,
           excludedPaths,
           pluginConfig.trustedProxyHops,
+          adminOptions,
+          enableSubscribers,
         ),
       },
       {
@@ -222,17 +235,17 @@ export const maintenancePlugin =
         {
           path: `${basePath}/subscribers/export`,
           method: 'get' as const,
-          handler: createSubscribersExportHandler(subscribersSlug, adminOptions),
+          handler: createSubscribersExportHandler(subscribersSlug, adminOptions, basePath),
         },
-        {
+        ...(['get', 'post'] as const).map((method) => ({
           path: `${basePath}/unsubscribe`,
-          method: 'get' as const,
+          method,
           handler: createUnsubscribeHandler(
             subscribersSlug,
             pluginConfig.trustProxy,
             pluginConfig.trustedProxyHops,
           ),
-        },
+        })),
       )
     }
 
@@ -246,6 +259,7 @@ export const maintenancePlugin =
             pluginConfig.trustProxy,
             pluginConfig.trustedProxyHops,
             analyticsIpMode,
+            globalSlug,
           ),
         },
         {
@@ -274,7 +288,7 @@ export const maintenancePlugin =
       })
     }
 
-    // Plugin config endpoint (used by NavLink and Dashboard components)
+    // Plugin config endpoint (the admin components now receive these values as props)
     config.endpoints.push({
       path: `${basePath}/config`,
       method: 'get' as const,
@@ -303,7 +317,11 @@ export const maintenancePlugin =
       {
         path: `${basePath}/presets/apply`,
         method: 'post' as const,
-        handler: createApplyPresetHandler(globalSlug, adminOptions),
+        handler: createApplyPresetHandler(
+          globalSlug,
+          adminOptions,
+          pluginConfig.languages?.map((language) => language.value),
+        ),
       },
     )
 
@@ -357,7 +375,7 @@ export const maintenancePlugin =
         Component: {
           exportName: 'MaintenanceView',
           path: '@consilioweb/payload-maintenance/views',
-          serverProps: adminOptions,
+          serverProps: { ...adminOptions, basePath, globalSlug },
         },
         path: '/maintenance',
       }
@@ -371,7 +389,11 @@ export const maintenancePlugin =
     if (showDashboardToggle) {
       const existingBeforeDashboard = config.admin.components.beforeDashboard || []
       config.admin.components.beforeDashboard = [
-        '@consilioweb/payload-maintenance/client#MaintenanceToggle',
+        // Same `path` as before: an import map already generated stays valid.
+        {
+          path: '@consilioweb/payload-maintenance/client#MaintenanceToggle',
+          clientProps: { basePath: `${trimRoute(apiRoute)}${basePath}` },
+        },
         ...(Array.isArray(existingBeforeDashboard) ? existingBeforeDashboard : [existingBeforeDashboard]),
       ]
     }
@@ -380,7 +402,17 @@ export const maintenancePlugin =
     const navLinks = config.admin.components.afterNavLinks || []
     config.admin.components.afterNavLinks = [
       ...(Array.isArray(navLinks) ? navLinks : [navLinks]),
-      '@consilioweb/payload-maintenance/client#MaintenanceNavLink',
+      {
+        path: '@consilioweb/payload-maintenance/client#MaintenanceNavLink',
+        // `null` for what is switched off: no link leads to a missing page.
+        clientProps: {
+          adminRoute,
+          dashboard: addDashboardView,
+          globalSlug,
+          subscribersSlug: enableSubscribers ? subscribersSlug : null,
+          historySlug: enableHistory ? historySlug : null,
+        },
+      },
     ]
 
     return config

@@ -35,6 +35,20 @@ describe('adresses interdites au serveur', () => {
     expect(isBlockedAddress('[::ffff:127.0.0.1]')).toBe(true)
   })
 
+  it('bloque l adresse mappee telle que `URL` la reecrit, en hexadecimal', async () => {
+    // `new URL` transforme [::ffff:127.0.0.1] en [::ffff:7f00:1].
+    expect(new URL('https://[::ffff:127.0.0.1]/').hostname).toBe('[::ffff:7f00:1]')
+    for (const url of [
+      'https://[::ffff:127.0.0.1]/',
+      'https://[::ffff:169.254.169.254]/',
+      'https://[::127.0.0.1]/', // IPv4-compatible
+      'https://[64:ff9b::10.0.0.1]/', // NAT64
+    ]) {
+      expect((await assertPublicHttpUrl(url)).ok, url).toBe(false)
+    }
+    expect((await assertPublicHttpUrl('https://[::ffff:93.184.216.34]/')).ok).toBe(true)
+  })
+
   it('laisse passer une adresse publique', () => {
     expect(isBlockedAddress('93.184.216.34')).toBe(false)
     expect(isBlockedAddress('2606:4700::1111')).toBe(false)
@@ -226,4 +240,55 @@ describe('MNT2-01 — la fenêtre de DNS rebinding', () => {
     expect(String(log.data.responseBody)).toContain('Refused before retry')
     expect(String(log.data.responseBody)).toContain('169.254.169.254')
   }, 10_000)
+})
+
+describe('fireWebhook — l URL du webhook vaut un secret', () => {
+  const SECRET = 'T000/B000/very-secret-token'
+  const written = (log: ReturnType<typeof logger>) =>
+    [...log.info.mock.calls, ...log.warn.mock.calls, ...log.error.mock.calls].join('\n')
+
+  const fire = async (url: string, address: string | (() => string)) => {
+    const log = logger()
+    await fireWebhook(
+      { type: 'custom', url },
+      'activated',
+      'system',
+      log,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async () => [typeof address === 'function' ? address() : address],
+    )
+    return written(log)
+  }
+
+  it('ne journalise que l hote quand la cible est refusee', async () => {
+    const out = await fire(`https://hooks.example.test/services/${SECRET}`, '10.0.0.1')
+    expect(out).toContain('hooks.example.test')
+    expect(out).not.toContain(SECRET)
+  })
+
+  it('ne journalise que l hote apres des echecs, erreurs de fetch comprises', async () => {
+    // undici repete l URL entiere dans certains messages d erreur.
+    const url = `https://hooks.example.test/services/${SECRET}`
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError(`Failed to parse URL from ${url}`)
+    })
+    const out = await fire(url, '93.184.216.34')
+    expect(out).toContain('hooks.example.test')
+    expect(out).not.toContain(SECRET)
+  }, 15_000)
+
+  it('ne journalise que l hote quand une nouvelle tentative est refusee', async () => {
+    const answers = ['93.184.216.34', '10.0.0.1']
+    vi.stubGlobal('fetch', async () => new Response('no', { status: 500 }))
+    const out = await fire(
+      `https://user:pa55@hooks.example.test/services/${SECRET}`,
+      () => answers.shift() ?? '10.0.0.1',
+    )
+    expect(out).toContain('refused before retry')
+    expect(out).not.toContain(SECRET)
+    expect(out).not.toContain('pa55')
+  }, 15_000)
 })

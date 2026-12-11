@@ -10,9 +10,9 @@
 
 Taking a Payload site offline usually means hand-rolling a Next.js middleware, a static page and a way to turn it back on. This plugin ships all three: a maintenance global in the admin panel, a standalone HTML page served by the plugin itself (no route to create), and a middleware helper that returns HTTP 503 with `Retry-After` so crawlers do not de-index the site.
 
-Around that core it adds what an incident actually needs: an audit trail of who took the site down and for how long, Slack/Discord webhooks with retry, a GDPR-compliant newsletter form with unsubscribe, page-view analytics, and scheduled windows.
+Around that core it adds what an incident actually needs: an audit trail of who took the site down and for how long, Slack/Discord webhooks with retry, a notification signup form with consent and unsubscribe links, page-view analytics, and scheduled windows.
 
-Since 0.6.0 the plugin is admin-only and fails closed: the configuration global is no longer world-readable, the admin endpoints reject users from non-admin auth collections, and a database outage keeps the site in maintenance instead of silently reopening it.
+Since 0.6.0 the plugin is admin-only and fails closed: the configuration global is no longer world-readable, the admin endpoints reject users from non-admin auth collections, and a running instance keeps the last state it read when the database goes down, instead of silently reopening a site in maintenance. An instance that has never read the status serves the site by default; set [`failClosed`](#when-the-status-cannot-be-read) to serve the maintenance page instead.
 
 ## Table of Contents
 
@@ -23,6 +23,7 @@ Since 0.6.0 the plugin is admin-only and fails closed: the configuration global 
 - [Middleware Options](#middleware-options)
 - [Templates](#templates)
 - [Presets](#presets)
+- [Scheduled maintenance](#scheduled-maintenance)
 - [API Endpoints](#api-endpoints)
 - [Collections](#collections)
 - [Bypass Maintenance](#bypass-maintenance)
@@ -39,26 +40,26 @@ Since 0.6.0 the plugin is admin-only and fails closed: the configuration global 
 
 - **Self-contained maintenance page** — served as standalone HTML by `GET /api/maintenance/page`. No `/maintenance` route to create in your app.
 - **12 page templates** — from `minimal` to canvas-based `particles`, plus a `custom` HTML template with `{{variables}}`.
-- **12 one-click presets** — template + colors + fonts + messages, applied from the admin dashboard.
+- **12 presets** — template + colors + font, with starter messages, applied from the admin dashboard.
 - **Multi-language page** — per-language title, description and CTA configured in the admin, with browser-language auto-detection and a switcher. The page chrome (countdown labels, contact and newsletter strings) ships in 10 languages: `fr`, `en`, `de`, `es`, `it`, `pt`, `nl`, `ja`, `ar`, `zh`.
-- **Scheduled maintenance** — start/end dates with auto-enable and auto-disable, driven by `POST /api/maintenance/schedule-check` (wire it to a cron) and re-checked by the middleware.
+- **Scheduled maintenance** — start/end dates with auto-enable and auto-disable, applied to the public status as time passes and saved by `POST /api/maintenance/schedule-check` ([wire it to a cron](#scheduled-maintenance)). A switch made by hand outranks the window.
 - **Audit history** — every activation and deactivation is logged with who triggered it and how long the site was down, plus every webhook that exhausted its retries.
 - **Webhooks** — Slack, Discord or custom JSON, fired on every toggle, with exponential backoff (3 attempts: 1s, 2s, 4s) and a log collection.
-- **Newsletter with GDPR consent** — signup form on the page, `consent: true` required, `consentAt` / `consentSource` stored, unique unsubscribe token, duplicate prevention, admin CSV export.
+- **Signup form with consent** — an unticked box and its wording on the page and on the `MaintenancePage` component, nothing sent without it; `consentAt` / `consentSource` stored, one row per address (case ignored), CSV export with the proof of consent and an unsubscribe link per address. **The plugin sends no e-mail**: to tell people the site is back, export the CSV, send from your own mail tool and put each `unsubscribeUrl` in its message. Set `serverURL` in your Payload config so that the links carry your public address.
 - **Page-view analytics, anonymised by default** — path, referer, user agent and a truncated IP (/24 or /48) recorded while maintenance is on, with top-paths and top-referers aggregation. `analyticsIpMode` opts into the full address or into no address at all.
 - **Retention purge** — analytics dropped after 13 months by default, on demand through `DELETE /api/maintenance/analytics/purge` and daily through a Payload Jobs task when your app runs the job system. No `setInterval`, so nothing duplicates behind several instances.
-- **Uninstaller** — `npx maintenance-uninstall` deletes the plugin's documents through the Payload Local API (all three adapters, custom slugs honoured) instead of leaving visitor IPs behind with no UI to erase them.
+- **Uninstaller** — `npx maintenance-uninstall` deletes the plugin's documents through the Payload Local API (renamed collections via `--slugs`) instead of leaving visitor IPs behind with no UI to erase them.
 - **SEO** — HTTP 503 (configurable), `Retry-After` computed from the estimated end date, `X-Robots-Tag: noindex` and `<meta name="robots" content="noindex,nofollow">`.
 - **Admin dashboard** at `/admin/maintenance` — toggle, live preview, subscriber count with CSV export, history timeline, preset gallery. Plus a toggle widget on the main dashboard and a sidebar nav link.
 - **Design customization** — Google Fonts by name, Lottie animation by URL, dark/light/auto mode, custom CSS and HTML, logo, favicon, background image, background video, split image, social links (8 platforms), contact email.
 
 ### Security
 
-- **Admin-only authorization** — the maintenance global and the seven admin endpoints require a user of the Payload admin collection (`config.admin.user`), not merely `req.user`. Override with `adminCollectionSlug`, or plug your own RBAC with `adminAccess`.
+- **Admin-only authorization** — the maintenance global and the seven admin endpoints require a user of the Payload admin collection (`config.admin.user`) who also passes that collection's `access.admin` when it defines one, not merely `req.user`. Override with `adminCollectionSlug`, or plug your own RBAC with `adminAccess`.
 - **The `/admin/maintenance` view is gated too** — Payload deliberately skips its own `canAccessAdmin` redirect for *custom* admin views and delegates the decision to the view, so `/admin/maintenance` enforces it itself: it requires both Payload's `canAccessAdmin` and the same `isMaintenanceAdmin` gate as the endpoints, and redirects to `/admin/unauthorized` otherwise. Without it, a member of any other auth collection of your app (a `customers` account created by public sign-up) reached the admin panel through this route.
 - **Field-level guards** — `webhooks[].url`, `bypassSecret`, `allowedIPs` and `notifyEmail` carry their own `access.read`, so they stay hidden even if a host re-opens the global.
-- **Rate limiting per IP** on the public endpoints: status 60/min, newsletter 5/min, track 30/min, unsubscribe 10/min.
-- **Fail-closed status** — `GET /status` answers `503` instead of a fabricated `{ enabled: false }` when the global cannot be read, and the middleware keeps the last known state when `/status` fails.
+- **Rate limiting per IP** on the public endpoints: status 60/min, newsletter 5/min, track 30/min, unsubscribe 10/min. Newsletter and track also have a cap for all callers together (200 and 600 per minute). See [Client IP and proxies](#client-ip-and-proxies).
+- **Fail-closed status** — `GET /status` answers `503` instead of a fabricated `{ enabled: false }` when the global cannot be read, and the middleware keeps the last known state when `/status` fails (see [`failClosed`](#when-the-status-cannot-be-read) for an instance that has none yet).
 - **Auth cookie validation** — the middleware validates the Payload token against `/api/<usersCollectionSlug>/me` (positive and negative answers cached 15s; transient failures are not cached).
 - **Input validation** — email regex on signup, IANA timezone, schedule cross-field (end after start), custom CSS rejecting `script`/`iframe`, preset ID whitelist, UUID check on unsubscribe.
 - **CSV export hardening** — every cell quoted, and formula-injection prefixes (`=`, `+`, `-`, `@`, tab, CR) neutralised.
@@ -89,22 +90,20 @@ yarn add @consilioweb/payload-maintenance
 
 | Package | Version | Required |
 |---------|---------|----------|
-| `payload` | `^3.79.1` | **Yes** |
-| `@payloadcms/next` | `^3.79.1` | Optional (admin view) |
-| `@payloadcms/ui` | `^3.79.1` | Optional (admin UI) |
-| `@payloadcms/translations` | `^3.79.1` | Optional (i18n) |
-| `next` | `^15.0.0 \|\| ^16.0.0` | Optional (middleware, admin view) |
+| `payload` | `^3.90.0` | **Yes** |
+| `@payloadcms/next` | `^3.90.0` | Optional (admin view) |
+| `@payloadcms/ui` | `^3.90.0` | Optional (admin UI) |
+| `@payloadcms/translations` | `^3.90.0` | Optional (i18n) |
+| `next` | `>=15.5.28 <16.0.0 \|\| >=16.4.5 <17.0.0` | Optional (middleware, admin view) |
 | `react` | `^19.0.0` | Optional (client components) |
 | `react-dom` | `^19.0.0` | Optional (client components) |
 
 > [!IMPORTANT]
-> **The Payload floor is `3.79.1`, not `3.0.0`.** Payload below `3.79.1` is vulnerable to a
-> pre-authentication account takeover ([GHSA-hp5w-3hxx-vmwf](https://github.com/payloadcms/payload/security/advisories/GHSA-hp5w-3hxx-vmwf))
-> and to an SQL injection. Nothing in this plugin needs an API newer than Payload 3.0 —
-> the floor is a security floor, and the `@payloadcms/*` packages ship in lockstep with
-> `payload`, so they carry the same one. Payload `>= 3.79.1` in turn requires Next.js 15+
-> and React 19, which the ranges above now state instead of pretending to support
-> Next 14 / React 18.
+> **The floors are security floors.** Payload below `3.90.0` and Next.js below `15.5.28`
+> (or `16.4.5` on the 16 line) have published critical advisories. Nothing in this plugin needs
+> a newer API. The `@payloadcms/*` packages ship in lockstep with `payload`, so keep them all on
+> the same version. `@payloadcms/next` has its own Next.js range, which does not list the `15.5`
+> line: check it before choosing a version, Next.js 16 satisfies both.
 
 > [!IMPORTANT]
 > **Next.js 16 + Turbopack — known issue.** With Next.js 16 and Turbopack (the default bundler) you may hit a `createContext is not a function` error during `next build`. This is a Payload CMS issue ([#15429](https://github.com/payloadcms/payload/issues/15429), [#14330](https://github.com/payloadcms/payload/discussions/14330)), not specific to this plugin.
@@ -163,6 +162,26 @@ export const config = {
 }
 ```
 
+On **Next.js 16**, the `middleware` file convention is deprecated in favour of `proxy`. Use `src/proxy.ts` instead (keep only one of the two files):
+
+```ts
+// src/proxy.ts
+import { NextResponse, type NextRequest } from 'next/server'
+import { createMaintenanceMiddleware } from '@consilioweb/payload-maintenance/middleware'
+
+const maintenanceMiddleware = createMaintenanceMiddleware()
+
+export async function proxy(request: NextRequest) {
+  const maintenanceResponse = await maintenanceMiddleware(request)
+  if (maintenanceResponse) return maintenanceResponse
+  return NextResponse.next()
+}
+
+export const config = {
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)'],
+}
+```
+
 ### 3. Regenerate the importmap
 
 ```bash
@@ -190,7 +209,7 @@ Each was re-examined rather than assumed dead. Four cannot be wired at all witho
 | `globalSlug` | `string` | `'maintenance'` | Slug of the configuration global |
 | `endpointBasePath` | `string` | `'/maintenance'` | Prefix for every API endpoint |
 | `languages` | `{ label: string; value: string }[]` | `[{ Francais, fr }, { English, en }]` | Languages offered for the maintenance page messages |
-| `excludedPaths` | `string[]` | `['/admin', '/api']` | Paths reported as always accessible by `GET /status`. The Next.js middleware has its own `excludedPaths` and does not read this one — keep both in sync |
+| `excludedPaths` | `string[]` | `[routes.admin, routes.api]` | Paths reported as always accessible by `GET /status`. The Next.js middleware has its own `excludedPaths` and does not read this one — keep both in sync |
 | `addDashboardView` | `boolean` | `true` | Register the admin view at `/admin/maintenance` |
 | `showDashboardToggle` | `boolean` | `true` | Show the toggle widget on the main admin dashboard |
 | `mediaCollectionSlug` | `string` | `'media'` | Collection used for logo, favicon, background and split image uploads |
@@ -204,10 +223,11 @@ Each was re-examined rather than assumed dead. Four cannot be wired at all witho
 | `analyticsRetentionDays` | `number` | `395` | Days of analytics kept by the purge — 13 months, the CNIL ceiling for audience measurement. A value below `1` disables the purge instead of deleting everything |
 | `subscribersRetentionDays` | `number` | `undefined` | Days of subscribers kept by the purge. Off by default: a subscriber row is also the proof of their consent |
 | `webhookLogsSlug` | `string` | `'maintenance-webhook-logs'` | Slug of the webhook logs collection (always added) |
+| `lockDocuments` | `boolean` | `true` | Set to `false`, then apply the schema, before removing the plugin (see "Uninstall") |
 | `enableScheduling` | `boolean` | `true` | Add scheduled maintenance and the `schedule-check` endpoint |
-| `adminCollectionSlug` | `string` | Payload's admin collection (`config.admin.user`) | Collection whose users may administer maintenance mode: toggle, stats, export, analytics, presets, and read/update the global |
-| `adminAccess` | `({ req }) => boolean \| Promise<boolean>` | `undefined` | Custom authorization check for the admin endpoints, the global and the `/admin/maintenance` view. Overrides `adminCollectionSlug` — plug your own RBAC here. Note: the admin **view** additionally requires Payload's own `canAccessAdmin`, so granting maintenance to a collection outside `config.admin.user` opens the endpoints, not that page (Payload refuses that account everywhere else in `/admin` anyway) |
-| `trustProxy` | `boolean` | `true` | Trust `x-forwarded-for` / `x-real-ip` when resolving the client IP. Now forwarded to **every** rate-limited endpoint (`/status`, `/newsletter`, `/track`, `/unsubscribe`). Set `false` when not behind a trusted reverse proxy |
+| `adminCollectionSlug` | `string` | Payload's admin collection (`config.admin.user`) | Collection whose users may administer maintenance mode: toggle, stats, export, analytics, presets, and read/update the global. When that collection defines `access.admin`, the user must pass it too |
+| `adminAccess` | `({ req }) => boolean \| Promise<boolean>` | `undefined` | Custom authorization check for the admin endpoints, the global and the `/admin/maintenance` view. Overrides `adminCollectionSlug` and the collection's `access.admin` — plug your own RBAC here. Note: the admin **view** additionally requires Payload's own `canAccessAdmin`, so granting maintenance to a collection outside `config.admin.user` opens the endpoints, not that page (Payload refuses that account everywhere else in `/admin` anyway) |
+| `trustProxy` | `boolean` | `true` | Trust `x-forwarded-for` / `x-real-ip` when resolving the client IP, on every rate-limited endpoint (`/status`, `/newsletter`, `/track`, `/unsubscribe`). Set `false` when not behind a trusted reverse proxy, see [Client IP and proxies](#client-ip-and-proxies) |
 | `trustedProxyHops` | `number` | `1` | How many reverse proxies append to `x-forwarded-for`. The client IP is read as `parts[length - trustedProxyHops]`, because a conforming proxy **appends** the peer address — the first element of the header is whatever the caller sent. Use `2` for CDN + load balancer |
 | `allowedWebhookHosts` | `string[]` | `undefined` | Allow-list of hostnames the webhook sender may contact (sub-domains match). **Recommended** — it is the only SSRF control that does not depend on DNS timing. Private, loopback, link-local and plaintext `http://` targets are refused regardless of this option |
 | ~~`allowedIPs`~~ | `string[]` | `[]` | **Deprecated — no effect.** The IP check runs in the Next.js middleware: pass it to `createMaintenanceMiddleware({ allowedIPs })` |
@@ -226,6 +246,7 @@ Everything passed to `createMaintenanceMiddleware()`.
 | `apiUrl` | `string` | Request origin | Base URL of the Payload API |
 | `excludedPaths` | `string[]` | `['/admin', '/api']` | Never-blocked paths, matched on segment boundaries |
 | `cacheDuration` | `number` | `10` | Status cache, in seconds |
+| `apiRoute` | `string` | `'/api'` | Payload `routes.api` of the host. The defaults of `statusEndpoint`, `maintenancePagePath` and `excludedPaths` follow it, as does the auth-bypass `/me` call |
 | `statusEndpoint` | `string` | `'/api/maintenance/status'` | Status endpoint to poll |
 | `maintenancePagePath` | `string` | `'/api/maintenance/page'` | Standalone HTML page endpoint to serve |
 | `return503` | `boolean` | `true` | Answer HTTP 503 instead of 200 |
@@ -238,6 +259,59 @@ Everything passed to `createMaintenanceMiddleware()`.
 | `trustProxy` | `boolean` | `true` | Trust `x-forwarded-for` / `x-real-ip` when resolving the client IP for the `allowedIPs` check. Distinct from the plugin option of the same name |
 | `trustedProxyHops` | `number` | `1` | Number of reverse proxies appending to `x-forwarded-for`. The trusted value is the entry the closest proxy added, not the first element of the header |
 | `bypassCookieMaxAge` | `number` | `86400` | Lifetime of the bypass cookie, in seconds. The cookie carries a signed, expiring proof — never a boolean |
+| `failClosed` | `boolean` | `false` | Serve the maintenance page while the status has never been read, see below |
+
+### Paths left open
+
+Whatever the options say, these are never blocked: `/_next`, static files (`.ico .png .jpg .jpeg .gif .svg .webp .css .woff .woff2 .ttf .eot .mp4 .webm .webmanifest .lottie`), `/robots.txt` and XML sitemaps (`sitemap*.xml`, `*-sitemap.xml`, `sitemap/<name>.xml`), so crawlers keep reading them during maintenance.
+
+Scripts of your own in `public/` (`/sw.js`, a widget…) are blocked like any page. To keep one open, list it in `excludedPaths`.
+
+`/maintenance` shows the maintenance page only while maintenance is on. When it is off, the path belongs to your site. To look at the page while the site is open, use the preview on `/admin/maintenance`.
+
+If the page endpoint fails or answers something else than HTML, the middleware serves a short built-in page, still with `503`.
+
+**If your Payload config changes `routes.admin`**, the middleware does not know it: without this, the login page of your admin answers `503`. Give it the same path. The list replaces the default one, so keep `/api`:
+
+```ts
+createMaintenanceMiddleware({ excludedPaths: ['/backoffice', '/api'] }) // routes: { admin: '/backoffice' }
+```
+
+Set the plugin option `excludedPaths` to the same list.
+
+### Custom `routes` or `endpointBasePath`
+
+The plugin's admin screens and its HTML page follow `routes.admin`, `routes.api` and `endpointBasePath` on their own. The middleware runs apart from the Payload config: tell it.
+
+```ts
+// routes: { admin: '/backoffice', api: '/backend' }, endpointBasePath: '/maint'
+createMaintenanceMiddleware({
+  apiRoute: '/backend',
+  excludedPaths: ['/backoffice', '/backend'],
+  statusEndpoint: '/backend/maint/status',
+  maintenancePagePath: '/backend/maint/page',
+})
+```
+
+`apiRoute` alone is enough when only `routes.api` changes (add `excludedPaths` for a renamed admin). With the React component, pass `<MaintenancePage statusEndpoint="/backend/maint/status" />`. The `/api/...` paths in this README read accordingly.
+
+### When the status cannot be read
+
+The middleware asks `GET /status` at most once per `cacheDuration`; requests arriving while that call is pending wait for it. When it fails (database down, error, no answer within 30 seconds):
+
+- an instance that has already read a status keeps it;
+- an instance that never has (just started or redeployed) **serves the site** by default. With `failClosed: true` it serves the maintenance page until the status answers, which also takes the site offline if `/status` is simply misconfigured.
+
+The status call is exempt from the rate limit when the middleware can read `PAYLOAD_SECRET` from its environment and it is the secret of your Payload config. With a secret from another source, that call counts like a visitor's.
+
+On an admin login, the middleware checks the session cookie with Payload by sending the token in an `Authorization: JWT` header, which works with `serverURL` and `csrf` set. If you change `auth.jwtOrder`, keep `JWT` in it.
+
+### Client IP and proxies
+
+Next.js and Payload do not tell the plugin the address of the connection. The only source is the `x-forwarded-for` / `x-real-ip` header, and **with no reverse proxy in front of your app, the visitor writes that header**.
+
+- **Behind a proxy** (Vercel, Nginx, Caddy, a CDN…): keep `trustProxy: true` and set `trustedProxyHops` to the number of proxies.
+- **Without a proxy**: set `trustProxy: false` in both the plugin and the middleware, and do not use `allowedIPs`: anyone could send an allowed address. With `trustProxy: false` no caller can be told apart: status and unsubscribe are not limited, newsletter keeps its cap of 200 per minute for everyone together, and track records at most 30 views per minute in total. Subscribers and analytics rows get `unknown` as their IP.
 
 ## Templates
 
@@ -262,7 +336,7 @@ Chosen from the `template` select on the maintenance global. All 12 are rendered
 
 ## Presets
 
-Template + colors + font + messages, applied in one click from the admin dashboard. Listed by `GET /api/maintenance/presets`, applied by `POST /api/maintenance/presets/apply`.
+A look (template, colors, font), applied from the admin dashboard after a confirmation. Your messages and the signup-form setting are kept; the preset's own starter messages are written only on a page that has none, in the configured languages it speaks (French, English). Listed by `GET /api/maintenance/presets`, applied by `POST /api/maintenance/presets/apply`.
 
 | Preset | Template | Style |
 |--------|----------|-------|
@@ -279,30 +353,64 @@ Template + colors + font + messages, applied in one click from the admin dashboa
 | `mesh-modern` | mesh | Indigo/rose modern blobs (Geist) |
 | `particles-cosmic` | particles | Deep space constellation (Inter) |
 
+**Light mode** (`darkMode: light`, or `auto` on a light system): on the page served at `/api/maintenance/page`, colors that are already light are kept, others become dark text on white. The `gradient` template keeps its colors. The `MaintenancePage` component does not adapt the colors yet.
+
+**Lottie**: the player (`@dotlottie/player-component` 2.7.12, loaded from unpkg with an integrity check) is fetched only when an animation URL is set; a strict Content-Security-Policy must allow `https://unpkg.com`. A `.json` animation served from your own `public/` folder needs its path in `excludedPaths`.
+
+## Scheduled maintenance
+
+Set the dates in the **Scheduling** tab and tick auto-enable, auto-disable or both. `GET /status`, and therefore the site, follows the window on its own. Dates are exact instants entered in your browser's local time; the `timezone` field is informative and does not move them.
+
+### The switch outranks the window
+
+If you switch maintenance by hand against a window, the automation that would undo your choice is unticked:
+
+| You switch | When | What is unticked |
+|------------|------|------------------|
+| off | during the window | auto-enable |
+| on | after the end | auto-disable |
+
+A window that has not started, or that you do not contradict, stays armed. Tick the box again when you plan the next window. When no cron runs, use the switch (dashboard or `/admin/maintenance`) to reopen the site during a window: the checkbox in the settings form still shows the stored value.
+
+### Cron
+
+Without a cron, a window opens and closes the site but **leaves no history entry and fires no webhook**. Have a scheduler call `POST /api/maintenance/schedule-check`, authenticated with an [API key](https://payloadcms.com/docs/authentication/api-keys):
+
+1. Enable keys on your admin collection: `auth: { useAPIKey: true }`. This adds columns to that collection: create and run a migration if your project uses them.
+2. Create a user for the scheduler that the maintenance [admin check](#api-endpoints) accepts (`access.admin`, or your `adminAccess`), tick **Enable API Key** and keep the key in your secret manager.
+3. Put the header in a file only the cron user can read, for example `/etc/maintenance-cron.header`, containing `Authorization: users API-Key <key>` (`users` is the collection slug), then:
+
+```cron
+* * * * * curl -fsS -X POST -H @/etc/maintenance-cron.header https://example.com/api/maintenance/schedule-check
+```
+
+That account holds every right the admin check grants, so give it a key nothing else uses.
+
 ## API Endpoints
 
-Paths are relative to `endpointBasePath` (default `/maintenance`) under Payload's `/api`. **Admin** means a user of the admin collection — see `adminCollectionSlug` and `adminAccess`; anything else answers `401`.
+Paths are relative to `endpointBasePath` (default `/maintenance`) under Payload's `/api`. **Admin** means a user of the admin collection who passes its `access.admin` when it defines one — see `adminCollectionSlug` and `adminAccess`; anything else answers `401`.
 
 | Method | Path | Access | Description |
 |--------|------|--------|-------------|
-| `GET` | `/api/maintenance/status` | Public | Public status subset. Answers `503` with `Retry-After: 10` if the global cannot be read |
+| `GET` | `/api/maintenance/status` | Public | Public status subset. Outside maintenance, only an admin gets the page settings; anyone else gets `enabled`, `isAuthenticated` and `showDashboardToggle`. Answers `503` with `Retry-After: 10` if the global cannot be read |
 | `POST` | `/api/maintenance/toggle` | Admin | Turn maintenance on or off |
-| `POST` | `/api/maintenance/newsletter` | Public | Newsletter signup — requires `{ email, consent: true }` |
+| `POST` | `/api/maintenance/newsletter` | Public | Signup — requires `{ email, consent: true }`. Answers `403` while maintenance is off, the form is hidden or `enableSubscribers` is `false` |
 | `GET` | `/api/maintenance/stats` | Admin | Subscriber count and recent history |
 | `GET` | `/api/maintenance/subscribers/export` | Admin | CSV export (only when `enableSubscribers`) |
-| `GET` | `/api/maintenance/unsubscribe` | Public | Unsubscribe by token (only when `enableSubscribers`) |
-| `POST` | `/api/maintenance/track` | Public | Record a page view (only when `enableAnalytics`) |
+| `GET` | `/api/maintenance/unsubscribe` | Public | Page asking to confirm, by token (only when `enableSubscribers`). Changes nothing |
+| `POST` | `/api/maintenance/unsubscribe` | Public | Removes the address of that token |
+| `POST` | `/api/maintenance/track` | Public | Record a page view (only when `enableAnalytics`). Records nothing while maintenance is off |
 | `GET` | `/api/maintenance/analytics` | Admin | Analytics data (only when `enableAnalytics`) |
 | `DELETE` | `/api/maintenance/analytics/purge` | Admin | Run the retention purge now. Always registered, including when analytics are off, because `subscribersRetentionDays` may still be set |
 | `POST` | `/api/maintenance/schedule-check` | Admin | Apply the scheduled window (only when `enableScheduling`) |
-| `GET` | `/api/maintenance/config` | Public | Slugs and base path, used by the admin nav link and dashboard |
+| `GET` | `/api/maintenance/config` | Public | Slugs and base path |
 | `GET` | `/api/maintenance/page` | Public | Standalone HTML maintenance page |
 | `GET` | `/api/maintenance/presets` | Public | List the available presets |
 | `POST` | `/api/maintenance/presets/apply` | Admin | Apply a preset to the global |
 
 ## Collections
 
-**Admin** below means the same gate as the endpoints: a user of the admin collection (`adminCollectionSlug`, defaulting to `config.admin.user`), or your `adminAccess`. It is *not* "any authenticated user" — a member of another auth collection of your app (a `customers` account) is refused, which is what closed the hole where a customer could read the subscriber emails and IPs over `/api/<slug>`.
+**Admin** below means the same gate as the endpoints: a user of the admin collection (`adminCollectionSlug`, defaulting to `config.admin.user`) who passes its `access.admin` when it defines one, or your `adminAccess`. It is *not* "any authenticated user" — a member of another auth collection of your app (a `customers` account) is refused, which is what closed the hole where a customer could read the subscriber emails and IPs over `/api/<slug>`.
 
 | Slug | Role | Read | Create | Update | Delete |
 |------|------|------|--------|--------|--------|
@@ -330,7 +438,7 @@ Subscribers, history and analytics are only added when their `enable*` option is
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `action` | select | `activated` / `deactivated` / `webhook-failed`. The schema also accepts `scheduled-start`, `scheduled-end` and `config-updated`, which nothing writes today — a scheduled window flips `enabled`, so it is logged as `activated` / `deactivated` |
+| `action` | select | `activated` / `deactivated` / `webhook-failed`. The schema also accepts `scheduled-start`, `scheduled-end` and `config-updated`, which nothing writes today — a window saved by `schedule-check` flips `enabled`, so it is logged as `activated` / `deactivated` |
 | `triggeredBy` | text | User email, or `system` |
 | `timestamp` | date | When it happened |
 | `duration` | text | How long maintenance lasted (on deactivation) |
@@ -421,9 +529,30 @@ import type { MaintenanceMiddlewareConfig } from '@consilioweb/payload-maintenan
 
 ## Upgrading
 
+### 0.9.1 -> 0.10.0
+
+**No schema change** when you come from 0.9.x. Coming from 0.8.x or older, read the next section first.
+
+The supported versions are higher, which can break an installation:
+
+- `payload` and `@payloadcms/*`: `3.90.0` or later;
+- `next`: `15.5.28` or later on the 15 line, `16.4.5` or later on the 16 line;
+- Node.js 22 or later.
+
+npm refuses to install over an older version (`ERESOLVE`); pnpm and yarn warn. Upgrade Payload and Next.js first.
+
 ### 0.8.x -> 0.9.0
 
-**No schema change. No migration to generate.** The diff against 0.8.0 touches `access`, `hooks`, `validate`, `admin.description` and `defaultValue` — none of which is a column.
+**If your Payload config has a `jobs` key, this upgrade changes your schema and needs a migration.** The plugin registers a scheduled task (the retention purge), and Payload stores scheduling data for it: a `meta` column on `payload_jobs` and a `payload-jobs-stats` global. Without the migration, queueing **any** job fails, including your own (`table payload_jobs has no column named meta` on SQLite):
+
+```bash
+pnpm payload migrate:create maintenance_jobs
+pnpm payload migrate
+```
+
+With schema push (development), restarting the dev server is enough. If your config already had a scheduled task of its own, these columns exist and the migration is empty. The task is not registered when both `enableAnalytics` and `enableSubscribers` are `false`.
+
+**Without a `jobs` key: no schema change, no migration to generate.** The collections and the global have the same columns as in 0.8.0.
 
 What changes for you:
 
@@ -488,7 +617,7 @@ maintenancePlugin({
 - Payload does not let a plugin ship migrations: `payload migrate` reads exactly one directory, the host app's (`payload.db.migrationDir`, resolved against your `cwd`). A migration file inside an npm package is never discovered.
 - **In development**, `push` syncs the schema for you — nothing to do after installing.
 - **In production**, run `payload migrate:create` then `payload migrate`. Never `push`: it is skipped as soon as `NODE_ENV=production`, and mixing it with migrations triggers Payload's data-loss warning.
-- Every release of this plugin states in its **Upgrading** section whether it changes the schema. To date, none has since 0.6.0.
+- Every release of this plugin states in its **Upgrading** section whether it changes the schema. The only one since 0.6.0 is 0.9.0, and only for configs with a `jobs` key.
 
 ## Uninstall
 
@@ -496,43 +625,72 @@ maintenancePlugin({
 npx maintenance-uninstall            # delete the plugin's documents, remove the package
 npx maintenance-uninstall --dry-run  # count what would be deleted, change nothing
 npx maintenance-uninstall --keep-data
-npx maintenance-uninstall --slugs my-subscribers,my-analytics
+npx maintenance-uninstall --slugs my-subscribers,my-history,my-analytics,my-webhook-logs
 ```
 
-**Read this before removing the plugin by hand.** Deleting the dependency and the `maintenancePlugin()` call leaves `maintenance-analytics` in your database — IP addresses, user agents and referers, with no retention — and at the same time removes the only interface able to read or erase them. That is the one thing this script exists to prevent.
+> **Versions 0.9.0 and 0.9.1:** do not run their uninstaller. `--dry-run` deleted the documents and `--slugs` was ignored. Update the package first.
+
+Run it while `maintenancePlugin()` is still in your Payload config: that is where the collections are found. Back up your database first, the deletion cannot be undone. **On SQLite, read "Removing the plugin and its tables" below before you start.**
+
+**Read this before removing the plugin by hand.** Deleting the dependency and the `maintenancePlugin()` call leaves `maintenance-analytics` in your database — IP addresses, user agents and referers — and at the same time removes the interface able to read or erase them. That is what this script exists to prevent.
 
 What it does:
 
-1. Reports every source file referencing the package. It does **not** rewrite them: `maintenancePlugin()` sits inside your `plugins` array with your own options around it, and a regex edit there is how a `payload.config.ts` gets silently corrupted. Remove the call yourself.
-2. Deletes the documents of the four collections through the **Payload Local API** (`payload run`), so it works on SQLite, PostgreSQL and MongoDB and honours your custom slugs. A destructive step only runs when the plugin is actually detected here — a source reference or the dependency in `package.json` — or with `--force-data`.
+1. Reports every source file referencing the package. It does **not** rewrite them: `maintenancePlugin()` sits inside your `plugins` array with your own options around it, and a regex edit there is how a `payload.config.ts` gets silently corrupted.
+2. Deletes the documents of the four collections through the **Payload Local API** (`payload run`). A destructive step only runs when the plugin is actually detected here — a source reference or the dependency in `package.json` — or with `--force-data`.
 3. Removes the package and regenerates the import map.
 
-What it deliberately does **not** do: drop tables. Payload owns the schema, and a plugin dropping tables from under it is how a database drifts from the migration ledger. The script prints the statements for your adapter; run one, then `payload migrate:create` so your migrations match the new config.
+It stops with a non-zero exit code, and **keeps the package installed**, when the purge fails, when none of the collections is in your config, when `--slugs` names a collection that does not exist, or when your SQLite database is still linked to the plugin (see below). An unknown option stops it before anything happens.
+
+`--slugs` **replaces** the default list: name every collection you want emptied. Without it, a default collection that is not in your config (feature disabled, or renamed) is reported and skipped.
+
+The data step can also be run on its own. It deletes nothing without `--confirm`:
+
+```bash
+pnpm payload run node_modules/@consilioweb/payload-maintenance/scripts/purge-data.mjs --dry-run
+pnpm payload run node_modules/@consilioweb/payload-maintenance/scripts/purge-data.mjs --confirm
+```
+
+### Removing the plugin and its tables
+
+Payload links every collection to its document locks (`payload_locked_documents_rels`). On SQLite, removing a plugin while those links exist fails half-way (`no such table`) and leaves your own documents impossible to update or delete. So the removal takes two schema changes:
+
+1. **Unlink.** Keep the plugin, add `lockDocuments: false`, and apply the schema.
+
+   ```ts
+   maintenancePlugin({ lockDocuments: false /* …your options */ })
+   ```
+
+2. **Run the uninstaller** (`npx maintenance-uninstall`): it purges the documents and removes the package.
+3. **Remove** `maintenancePlugin()` and its import from your config, and apply the schema again. Payload drops the tables.
+
+"Apply the schema" means, depending on how your project works:
+
+- with migrations: `payload migrate:create`, then `payload migrate`;
+- with schema push (development): restart the dev server, and accept the data-loss question if it asks. On SQLite, the first start after step 1 can stop with `index payload_locked_documents_rels_… already exists`: the change is applied, start it once more.
+
+Back up your database first. Do not drop the tables by hand.
+
+The tables of the plugin, with the default slugs: `maintenance_subscribers`, `maintenance_history`, `maintenance_analytics`, `maintenance_webhook_logs`, `maintenance`, and the lists of the global, `maintenance_messages`, `maintenance_social_links` and `maintenance_webhooks` (your webhook URLs).
+
+If you remove the code but keep the tables (no schema change at all), your application keeps working. To erase the settings left in them, on SQLite or PostgreSQL:
 
 ```sql
--- SQLite / PostgreSQL, default slugs
-DROP TABLE IF EXISTS maintenance_subscribers;
-DROP TABLE IF EXISTS maintenance_history;
-DROP TABLE IF EXISTS maintenance_analytics;
-DROP TABLE IF EXISTS maintenance_webhook_logs;
-DROP TABLE IF EXISTS maintenance;   -- the global
+DELETE FROM maintenance_webhooks;
+DELETE FROM maintenance_social_links;
+DELETE FROM maintenance_messages;
+DELETE FROM maintenance;
 ```
 
-```js
-// MongoDB
-db.maintenance_subscribers.drop(); db.maintenance_history.drop();
-db.maintenance_analytics.drop(); db.maintenance_webhook_logs.drop(); db.maintenance.drop();
-```
-
-The `<slug>_id` columns Payload adds to `payload_locked_documents_rels` for each collection stay behind. Payload ignores them, and SQLite cannot drop a column anyway.
+On MongoDB: `db.globals.deleteOne({ globalType: 'maintenance' })`.
 
 ## Requirements
 
 | Requirement | Version |
 |-------------|---------|
-| Node.js | `>=18` |
-| Payload CMS | `^3.79.1` (security floor — see [Peer Dependencies](#peer-dependencies)) |
-| Next.js | `^15.0.0 \|\| ^16.0.0` |
+| Node.js | `>=22.0.0` |
+| Payload CMS | `^3.90.0` (security floor — see [Peer Dependencies](#peer-dependencies)) |
+| Next.js | `>=15.5.28 <16.0.0 \|\| >=16.4.5 <17.0.0` |
 | React / React DOM | `^19.0.0` |
 | Database | any Payload-supported adapter (SQLite, PostgreSQL, MongoDB) |
 

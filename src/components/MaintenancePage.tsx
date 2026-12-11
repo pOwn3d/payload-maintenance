@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
+import { LOTTIE_PLAYER } from '../utils/lottiePlayer.js'
 
 // ─── Types ───
 
@@ -58,7 +59,8 @@ const i18n: Record<string, Record<string, string>> = {
     days: 'Jours', hours: 'Heures', minutes: 'Minutes', seconds: 'Secondes',
     returnDate: 'Retour prevu le',
     contact: 'Nous contacter',
-    newsletterSuccess: 'Merci ! Vous serez notifie(e) du retour du site.',
+    newsletterSuccess: 'Merci ! Votre adresse est enregistrée.',
+    consent: 'J’accepte que mon adresse e-mail soit enregistrée pour être prévenu(e) de la réouverture du site. Je peux demander sa suppression à tout moment.',
     newsletterError: 'Une erreur est survenue. Veuillez reessayer.',
     emailLabel: 'Votre adresse email',
     followUs: 'Suivez-nous',
@@ -68,7 +70,8 @@ const i18n: Record<string, Record<string, string>> = {
     days: 'Days', hours: 'Hours', minutes: 'Minutes', seconds: 'Seconds',
     returnDate: 'Expected return on',
     contact: 'Contact us',
-    newsletterSuccess: 'Thank you! You will be notified when the site is back.',
+    newsletterSuccess: 'Thank you! Your address has been saved.',
+    consent: 'I agree that my e-mail address is stored so that I can be told when the site reopens. I can ask for its deletion at any time.',
     newsletterError: 'An error occurred. Please try again.',
     emailLabel: 'Your email address',
     followUs: 'Follow us',
@@ -78,7 +81,8 @@ const i18n: Record<string, Record<string, string>> = {
     days: 'Tage', hours: 'Stunden', minutes: 'Minuten', seconds: 'Sekunden',
     returnDate: 'Voraussichtliche Ruckkehr am',
     contact: 'Kontaktieren Sie uns',
-    newsletterSuccess: 'Danke! Sie werden benachrichtigt.',
+    newsletterSuccess: 'Danke! Ihre Adresse wurde gespeichert.',
+    consent: 'Ich bin damit einverstanden, dass meine E-Mail-Adresse gespeichert wird, um über die Wiedereröffnung der Website informiert zu werden. Ich kann jederzeit ihre Löschung verlangen.',
     newsletterError: 'Ein Fehler ist aufgetreten.',
     emailLabel: 'Ihre E-Mail-Adresse',
     followUs: 'Folgen Sie uns',
@@ -88,7 +92,8 @@ const i18n: Record<string, Record<string, string>> = {
     days: 'Dias', hours: 'Horas', minutes: 'Minutos', seconds: 'Segundos',
     returnDate: 'Regreso previsto el',
     contact: 'Contactenos',
-    newsletterSuccess: 'Gracias! Le notificaremos.',
+    newsletterSuccess: '¡Gracias! Su dirección ha sido guardada.',
+    consent: 'Acepto que se guarde mi dirección de correo para avisarme de la reapertura del sitio. Puedo pedir su eliminación en cualquier momento.',
     newsletterError: 'Ha ocurrido un error.',
     emailLabel: 'Su direccion de correo',
     followUs: 'Siguenos',
@@ -98,7 +103,8 @@ const i18n: Record<string, Record<string, string>> = {
     days: 'Giorni', hours: 'Ore', minutes: 'Minuti', seconds: 'Secondi',
     returnDate: 'Ritorno previsto il',
     contact: 'Contattaci',
-    newsletterSuccess: 'Grazie! Sarai avvisato.',
+    newsletterSuccess: 'Grazie! Il suo indirizzo è stato salvato.',
+    consent: 'Accetto che il mio indirizzo e-mail sia conservato per essere avvisato della riapertura del sito. Posso chiederne la cancellazione in qualsiasi momento.',
     newsletterError: 'Si e verificato un errore.',
     emailLabel: 'Il tuo indirizzo email',
     followUs: 'Seguici',
@@ -108,7 +114,8 @@ const i18n: Record<string, Record<string, string>> = {
     days: 'Dias', hours: 'Horas', minutes: 'Minutos', seconds: 'Segundos',
     returnDate: 'Retorno previsto em',
     contact: 'Contacte-nos',
-    newsletterSuccess: 'Obrigado! Sera notificado.',
+    newsletterSuccess: 'Obrigado! O seu endereço foi guardado.',
+    consent: 'Aceito que o meu endereço de e-mail seja guardado para ser avisado da reabertura do site. Posso pedir a sua eliminação a qualquer momento.',
     newsletterError: 'Ocorreu um erro.',
     emailLabel: 'O seu endereco de email',
     followUs: 'Siga-nos',
@@ -118,7 +125,8 @@ const i18n: Record<string, Record<string, string>> = {
     days: 'Dagen', hours: 'Uren', minutes: 'Minuten', seconds: 'Seconden',
     returnDate: 'Verwachte terugkeer op',
     contact: 'Neem contact op',
-    newsletterSuccess: 'Bedankt! U wordt op de hoogte gebracht.',
+    newsletterSuccess: 'Bedankt! Uw adres is opgeslagen.',
+    consent: 'Ik ga ermee akkoord dat mijn e-mailadres wordt bewaard om bericht te krijgen over de heropening van de site. Ik kan op elk moment vragen het te verwijderen.',
     newsletterError: 'Er is een fout opgetreden.',
     emailLabel: 'Uw e-mailadres',
     followUs: 'Volg ons',
@@ -128,7 +136,8 @@ const i18n: Record<string, Record<string, string>> = {
     days: '日', hours: '時間', minutes: '分', seconds: '秒',
     returnDate: '復旧予定日',
     contact: 'お問い合わせ',
-    newsletterSuccess: 'ありがとうございます！',
+    newsletterSuccess: 'ありがとうございます！アドレスを保存しました。',
+    consent: 'サイト再開のお知らせを受け取るためにメールアドレスが保存されることに同意します。削除はいつでも依頼できます。',
     newsletterError: 'エラーが発生しました。',
     emailLabel: 'メールアドレス',
     followUs: 'フォロー',
@@ -138,7 +147,8 @@ const i18n: Record<string, Record<string, string>> = {
     days: 'أيام', hours: 'ساعات', minutes: 'دقائق', seconds: 'ثوانٍ',
     returnDate: 'تاريخ العودة المتوقع',
     contact: 'اتصل بنا',
-    newsletterSuccess: 'شكراً لك!',
+    newsletterSuccess: 'شكراً لك! تم حفظ عنوانك.',
+    consent: 'أوافق على حفظ عنوان بريدي الإلكتروني لإعلامي بإعادة فتح الموقع. يمكنني طلب حذفه في أي وقت.',
     newsletterError: 'حدث خطأ.',
     emailLabel: 'بريدك الإلكتروني',
     followUs: 'تابعنا',
@@ -148,7 +158,8 @@ const i18n: Record<string, Record<string, string>> = {
     days: '天', hours: '小时', minutes: '分钟', seconds: '秒',
     returnDate: '预计恢复日期',
     contact: '联系我们',
-    newsletterSuccess: '谢谢！',
+    newsletterSuccess: '谢谢！您的邮箱已保存。',
+    consent: '我同意保存我的电子邮箱地址，以便在网站重新开放时通知我。我可以随时要求删除。',
     newsletterError: '发生错误。',
     emailLabel: '您的电子邮箱',
     followUs: '关注我们',
@@ -386,20 +397,21 @@ function NewsletterForm({ placeholder, buttonLabel, accent, textColor, apiBase, 
 }) {
   const [email, setEmail] = useState('')
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
+  const [consent, setConsent] = useState(false)
 
   const submit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!email) return
+    if (!email || !consent) return
     setStatus('loading')
     try {
       const res = await fetch(`${apiBase}/newsletter`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, language: lang }),
+        body: JSON.stringify({ email, language: lang, consent }),
       })
       setStatus(res.ok ? 'success' : 'error')
     } catch { setStatus('error') }
-  }, [email, apiBase, lang])
+  }, [email, consent, apiBase, lang])
 
   if (status === 'success') {
     return (
@@ -411,7 +423,7 @@ function NewsletterForm({ placeholder, buttonLabel, accent, textColor, apiBase, 
   }
 
   return (
-    <form onSubmit={submit} style={{ display: 'flex', gap: '0.5rem', width: '100%', maxWidth: '440px' }}>
+    <form onSubmit={submit} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', width: '100%', maxWidth: '440px' }}>
       <input
         type="email" value={email} onChange={(e) => setEmail(e.target.value)}
         placeholder={placeholder} required
@@ -422,7 +434,7 @@ function NewsletterForm({ placeholder, buttonLabel, accent, textColor, apiBase, 
            single inline field, and the string is already translated. */
         aria-label={t(lang, 'emailLabel')}
         style={{
-          flex: 1, padding: '0.7rem 1rem', borderRadius: '0.5rem',
+          flex: 1, minWidth: 0, padding: '0.7rem 1rem', borderRadius: '0.5rem',
           border: '1px solid rgba(255,255,255,0.15)',
           background: 'rgba(255,255,255,0.06)', color: textColor,
           fontSize: '0.9rem',
@@ -449,6 +461,21 @@ function NewsletterForm({ placeholder, buttonLabel, accent, textColor, apiBase, 
       >
         {status === 'loading' ? '...' : buttonLabel}
       </button>
+      <label style={{
+        display: 'flex', gap: '0.5rem', alignItems: 'flex-start', flexBasis: '100%',
+        textAlign: 'left', fontSize: '0.8rem', lineHeight: 1.5, color: textColor, cursor: 'pointer',
+      }}>
+        <input
+          type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)}
+          style={{ marginTop: '0.2rem', width: '1rem', height: '1rem', flex: 'none' }}
+        />
+        <span>{t(lang, 'consent')}</span>
+      </label>
+      {status === 'error' && (
+        <p role="alert" style={{ flexBasis: '100%', margin: 0, fontSize: '0.85rem', color: textColor }}>
+          {t(lang, 'newsletterError')}
+        </p>
+      )}
     </form>
   )
 }
@@ -889,6 +916,17 @@ export const MaintenancePage: React.FC<MaintenancePageProps> = ({
     }).catch(() => {})
   }, [statusEndpoint])
 
+  // React does not run a <script> it renders: the player is added by hand, once.
+  useEffect(() => {
+    if (!data?.lottieUrl || document.getElementById('m-lottie-player')) return
+    const player = document.createElement('script')
+    player.id = 'm-lottie-player'
+    player.src = LOTTIE_PLAYER.src
+    player.integrity = LOTTIE_PLAYER.integrity
+    player.crossOrigin = 'anonymous'
+    document.head.appendChild(player)
+  }, [data?.lottieUrl])
+
   const isDark = useColorMode(data?.darkMode || 'dark')
   const countdown = useCountdown(data?.estimatedEnd)
 
@@ -986,11 +1024,6 @@ export const MaintenancePage: React.FC<MaintenancePageProps> = ({
           rel="stylesheet"
           href={`https://fonts.googleapis.com/css2?family=${encodeURIComponent(data.googleFont)}:wght@400;600;700;800&display=swap`}
         />
-      )}
-
-      {/* Lottie player script */}
-      {data.lottieUrl && (
-        <script src="https://unpkg.com/@dotlottie/player-component@2/dist/dotlottie-player.mjs" type="module" />
       )}
 
       {/* Progress bar */}

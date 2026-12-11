@@ -5,6 +5,128 @@ All notable changes to `@consilioweb/payload-maintenance` will be documented in 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-11
+
+### Breaking
+
+- **Higher supported versions; installing over an older one now fails (npm) or warns (pnpm,
+  yarn).** `payload` and `@payloadcms/*` need `^3.90.0` (was `^3.79.1`), `next` needs `>=15.5.28`
+  on the 15 line or `>=16.4.5` on the 16 line (was `^15.0.0 || ^16.0.0`), Node.js needs 22 or
+  later (was 18). The previous ranges accepted releases with published critical advisories and
+  end-of-life Node.js versions. Check the versions your application actually resolves.
+
+### Upgrade notes
+
+- **Correction: 0.9.0 did change the schema of applications whose config has a `jobs` key**,
+  although its notes said otherwise. The scheduled retention task adds a `meta` column to
+  `payload_jobs` and a `payload-jobs-stats` global; without a migration, queueing any job fails.
+  Run `payload migrate:create` then `payload migrate` (see "Upgrading" in the README).
+
+### Security
+
+- The signup form of the page and of `MaintenancePage` has an unticked consent box; nothing is sent
+  without it, and the API accepts `consent: true` only.
+- `/newsletter` and `/track` store nothing while maintenance is off; `/newsletter` also refuses
+  (`403`) while the form is hidden or `enableSubscribers` is `false`.
+- Subscriber addresses are no longer written in the server logs.
+- Opening an unsubscribe link now asks to confirm (`POST`), so that a mail scanner following it
+  removes nobody.
+- **Maintenance rights now follow `access.admin`.** A user of the admin collection must also pass
+  that collection's `access.admin`, when it defines one, to use the admin endpoints, the global and
+  the plugin collections. **Check after upgrading:** an account refused by the panel is now refused
+  here too. This includes `adminCollectionSlug` pointing at a collection whose `access.admin` says
+  no. To grant maintenance rights to such accounts, use `adminAccess`, which keeps priority.
+- Outside maintenance, `GET /status` returns the page settings to administrators only; other callers
+  get `enabled`, `isAuthenticated` and `showDashboardToggle`. If your frontend read other fields
+  from it while the site was open, it no longer receives them.
+- The webhook target check judges IPv6 addresses that embed an IPv4 address in all their spellings.
+- Server logs name the host of a webhook, no longer its full URL.
+- Toggles, presets and scheduled switches are recorded under the user who made the request instead
+  of `system`; that address is also what webhooks announce.
+
+### Fixed
+
+- Webhooks are sent with `enableHistory: false` too. **Check after upgrading** if you had both: the
+  webhooks saved on the global start firing.
+- Custom `endpointBasePath`, `routes.api` and `routes.admin` are followed by the dashboard, the
+  widget, the navigation links and the HTML page. Middleware: new `apiRoute` option (see "Custom
+  `routes` or `endpointBasePath`" in the README). No import map regeneration needed.
+- The navigation no longer links to a disabled dashboard, subscriber or history page.
+- Served page: `mailto:` and `tel:` buttons no longer point to `#`; the language switcher changes
+  the language; the title is readable instead of a solid bar; the Lottie player is actually loaded
+  (also in `MaintenancePage`); light mode now applies; `aurora` and `neon` are readable on a light
+  system, buttons included.
+- A preset asks for confirmation, keeps your messages and the signup-form setting, adds no button
+  (they pointed to a placeholder address or `#`), no longer fails when none of the configured
+  languages is French or English, and the dashboard says when applying fails.
+- The signup form of the `MaintenancePage` component always failed, without a message.
+- The success message no longer promises an e-mail: the plugin sends none. The subscriber CSV gains
+  `consentAt`, `consentSource` and `unsubscribeUrl`, after the existing columns.
+- Simultaneous signups of one address no longer answer `500`; addresses are stored in lower case.
+- The admin preview is no longer counted as a visit.
+- With maintenance off, the `/maintenance` route of the site is no longer taken over by the plugin.
+- `/robots.txt` and XML sitemaps answer normally during maintenance.
+- A failing page endpoint (404, 429, 500, JSON) was displayed to visitors as the maintenance page;
+  they now get a built-in page, with `503`. The page is read once per `cacheDuration`.
+- Routes ending in `.js` or starting with `/favicon` escaped maintenance. **Check after upgrading:**
+  a script of your own in `public/` is now blocked too; list it in `excludedPaths` to keep it open.
+- The README says what to set when `routes.admin` is renamed.
+- **A signed-in administrator got the maintenance page on hosts that set `serverURL` or `csrf`.**
+- Concurrent requests share one status call, and that call is no longer subject to the public rate
+  limit (when `PAYLOAD_SECRET` is the secret of your config).
+- The middleware no longer gates its own status endpoint when `/api` is left out of `excludedPaths`.
+- The README said a database outage always keeps the site in maintenance; that holds only for an
+  instance that has already read the status.
+- **A switch made by hand now outranks the scheduled window.** Switching maintenance on after a
+  window had ended, or off while it was running, was undone by the schedule. The automation that
+  contradicts your choice is now unticked (auto-disable or auto-enable); tick it again for the next
+  window. The button flips what visitors see, including during a window no cron had saved yet.
+- The `timezone` field is labelled as informative: it never moved the window. No schema change.
+- The README explains how to authenticate the `schedule-check` cron with an API key.
+- **`maintenance-uninstall --dry-run` deleted the data.** `payload run` does not hand `--options`
+  to the script it runs, so the purge step never saw them. **If you use 0.9.0 or 0.9.1, do not run
+  their uninstaller or their `purge-data.mjs`:** `--dry-run` deleted the subscribers, analytics,
+  history and webhook logs, and `--slugs` was ignored (the default collections were emptied). If
+  you ran it as a "dry run", check those four collections and restore them from a backup.
+- **`npx maintenance-uninstall` did nothing under npm** and exited 0: the binary is a symlink and
+  was not recognised as the entry point. Nothing was purged and the package stayed installed.
+- **The `DROP TABLE` statements printed by the uninstaller and the README broke SQLite databases.**
+  Afterwards, updating or deleting any document failed with `no such table`. Removing the plugin and
+  applying the schema without any manual statement failed the same way. Both are replaced by a
+  tested two-step removal, see "Removing the plugin and its tables" in the README. **If you ran
+  those statements:** reinstall the plugin, then restart the dev server (schema push), or, with
+  migrations, restore your backup or run again the `CREATE TABLE` and `CREATE INDEX` statements of
+  the missing `maintenance…` tables found in your migration files (a new migration does not recreate
+  them).
+- The list of tables now includes `maintenance_messages`, `maintenance_social_links` and
+  `maintenance_webhooks`, which holds your webhook URLs.
+- The package is no longer removed when the purge fails or finds no collection; the exit code is
+  non-zero. A failing bulk delete is no longer reported as a success.
+
+### Added
+
+- README: the `proxy.ts` variant of the Quick Start for Next.js 16.
+- CI runs the checks a second time on Next.js 16 with the latest Payload release.
+- `failClosed` middleware option: serve the maintenance page while the status has never been read.
+  Default `false`, as before.
+- `lockDocuments` plugin option: set it to `false` before removing the plugin. Default unchanged, so
+  upgrading changes no schema.
+
+### Changed
+
+- **Without a trusted client address (`trustProxy: false`), status, unsubscribe and newsletter no
+  longer share one per-IP bucket** between all visitors, which any of them could fill. Newsletter
+  keeps its global cap (200 per minute); track keeps its shared limit of 30 views per minute.
+- Every Local API call states `overrideAccess: true`. No change on Payload 3, where it is the
+  default; it stops depending on that default.
+- Publishing now runs the dependency audit and stops on a high or critical advisory.
+- On SQLite, the uninstaller keeps the package installed (exit code non-zero) while the database
+  still links the plugin collections to the document locks.
+- `purge-data.mjs` run by hand now needs `--confirm` to delete; `--dry-run` only counts.
+- Both scripts refuse an unknown option instead of ignoring it.
+- `--slugs` naming a collection that does not exist stops the run without deleting anything.
+- The data step no longer pushes the database schema or runs your `onInit`.
+
 ## [0.9.1] - 2026-09-29
 
 Maintenance release. No change to the plugin's runtime code, options or schema: nothing to migrate.
@@ -29,6 +151,8 @@ Maintenance release. No change to the plugin's runtime code, options or schema: 
 ## [0.9.0] - 2026-09-08
 
 _Quality, accessibility and compliance — **not** a security release. No flaw is closed here, nothing in 0.8.0 becomes unsafe by waiting, and there is no reason to rush this one out. It settles what an audit left open and the angles that audit never looked at: the visitor IPs this plugin writes are truncated before they reach the database and finally have a retention, the components it injects into the admin can no longer take the whole Payload panel down with them, the newsletter field is usable with a screen reader and a keyboard, and uninstalling the plugin now takes its data with it. **No schema change, no migration to generate, and no breaking change** — the API only grows._
+
+> Correction: applications whose config has a `jobs` key do need a migration for this release, see the "Upgrade notes" of the next one.
 
 ### Fixed
 
@@ -311,6 +435,7 @@ _Maintenance mode becomes admin-only and fails closed: the configuration global 
 - `createMaintenanceMiddleware()` for Next.js middleware integration
 - TypeScript strict mode, full type exports
 
+[0.10.0]: https://github.com/pOwn3d/payload-maintenance/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/pOwn3d/payload-maintenance/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/pOwn3d/payload-maintenance/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/pOwn3d/payload-maintenance/compare/v0.7.0...v0.8.0

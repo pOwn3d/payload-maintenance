@@ -3,9 +3,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  dropStatements,
+  eraseGlobalStatements,
   findReferencingFiles,
   isDeclaredDependency,
+  pluginTables,
   shouldTouchData,
 } from '../uninstall.mjs'
 
@@ -120,37 +121,42 @@ describe('uninstall — detection sur un vrai arborescence', () => {
   })
 })
 
-describe('uninstall — instructions de suppression des tables', () => {
-  it('couvre les quatre collections ET le global, sur les trois adaptateurs', () => {
-    // Le point qui coute cher si on l oublie : retirer le plugin sans ce script
-    // conserve les IP de maintenance-analytics indefiniment.
-    const drops = dropStatements([
-      'maintenance-subscribers',
-      'maintenance-history',
-      'maintenance-analytics',
-      'maintenance-webhook-logs',
-    ])
-
-    for (const table of [
+describe('uninstall — tables du plugin', () => {
+  it('couvre les quatre collections, le global ET ses tableaux', () => {
+    // Le point qui coute cher si on l oublie : les URL de webhooks vivent dans
+    // la table du tableau, pas dans celle du global.
+    expect(
+      pluginTables([
+        'maintenance-subscribers',
+        'maintenance-history',
+        'maintenance-analytics',
+        'maintenance-webhook-logs',
+      ]),
+    ).toEqual([
       'maintenance_subscribers',
       'maintenance_history',
       'maintenance_analytics',
       'maintenance_webhook_logs',
+      'maintenance_messages',
+      'maintenance_social_links',
+      'maintenance_webhooks',
       'maintenance',
-    ]) {
-      expect(drops.sqlite).toContain(table)
-      expect(drops.postgres).toContain(table)
-      expect(drops.mongo).toContain(table)
-    }
+    ])
   })
 
   it('suit les slugs personnalises au lieu de supposer les defauts', () => {
-    // Les quatre slugs sont configurables : un script en dur laisserait une
+    // Les slugs sont configurables : une liste en dur laisserait une
     // installation renommee intacte tout en annoncant un succes.
-    const drops = dropStatements(['abonnes', 'journal'], 'mode-maintenance')
-    expect(drops.sqlite).toBe(
-      'DROP TABLE IF EXISTS abonnes; DROP TABLE IF EXISTS journal; DROP TABLE IF EXISTS mode_maintenance;',
+    expect(pluginTables(['abonnes', 'journalMaintenance'], 'mode-maintenance')).toEqual([
+      'abonnes',
+      'journal_maintenance',
+      'mode_maintenance_messages',
+      'mode_maintenance_social_links',
+      'mode_maintenance_webhooks',
+      'mode_maintenance',
+    ])
+    expect(eraseGlobalStatements('mode-maintenance')).toContain(
+      'DELETE FROM mode_maintenance_webhooks;',
     )
-    expect(drops.postgres).toContain('abonnes, journal, mode_maintenance')
   })
 })

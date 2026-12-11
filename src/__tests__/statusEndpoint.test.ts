@@ -1,6 +1,10 @@
 import type { PayloadRequest } from 'payload'
 import { describe, expect, it, vi } from 'vitest'
-import { createStatusHandler, createTrackViewHandler } from '../endpoints/status.js'
+import {
+  createStatusHandler,
+  createTrackViewHandler,
+  createUnsubscribeHandler,
+} from '../endpoints/status.js'
 
 /**
  * The status endpoint is what the middleware and the public maintenance page
@@ -34,9 +38,18 @@ function makeReq(opts: {
 
 const readStatus = async (global: Record<string, unknown>, mediaSlug = 'media') => {
   const handler = createStatusHandler('maintenance', true, mediaSlug)
-  const res = await handler(makeReq({ global }))
+  // The full answer is public during maintenance only.
+  const res = await handler(makeReq({ global: { enabled: true, ...global } }))
   return { res, body: (await res.json()) as Record<string, unknown> }
 }
+
+describe('GET /status — formulaire d inscription', () => {
+  it('n annonce pas de formulaire quand la collection d abonnés est désactivée', async () => {
+    const handler = createStatusHandler('maintenance', true, 'media', [], 1, {}, false)
+    const res = await handler(makeReq({ global: { enabled: true, showNewsletterForm: true } }))
+    expect(((await res.json()) as { showNewsletterForm: boolean }).showNewsletterForm).toBe(false)
+  })
+})
 
 describe('GET /status — URL des médias', () => {
   it('sert l URL fournie par Payload plutôt qu un chemin reconstruit', async () => {
@@ -153,6 +166,44 @@ describe('GET /status — état effectif servi au middleware', () => {
   })
 })
 
+describe('GET /status — hors maintenance', () => {
+  const settings = {
+    enabled: false,
+    customHTML: '<p>draft</p>',
+    scheduledStart: '2030-01-01T00:00:00.000Z',
+    excludedRoutes: '/preview-secrete',
+    messages: [{ language: 'fr', title: 'Brouillon' }],
+  }
+  const read = async (global: Record<string, unknown>, user: unknown) => {
+    const handler = createStatusHandler('maintenance', true, 'media', undefined, 1, {
+      adminAccess: ({ req }) => (req.user as unknown as { role?: string }).role === 'admin',
+    })
+    return (await (await handler(makeReq({ global, user }))).json()) as Record<string, unknown>
+  }
+
+  it('ne publie aucun reglage a un visiteur ni a un compte non admin', async () => {
+    for (const user of [null, { collection: 'users', role: 'customer' }]) {
+      expect(Object.keys(await read(settings, user)).sort()).toEqual([
+        'enabled',
+        'isAuthenticated',
+        'showDashboardToggle',
+      ])
+    }
+  })
+
+  it('garde la reponse complete pour un admin, qui previsualise la page', async () => {
+    const body = await read(settings, { collection: 'users', role: 'admin' })
+    expect(body.customHTML).toBe('<p>draft</p>')
+    expect(body.scheduledStart).toBe(settings.scheduledStart)
+  })
+
+  it('publie la page pendant la maintenance', async () => {
+    const body = await read({ ...settings, enabled: true }, null)
+    expect(body.messages).toEqual(settings.messages)
+    expect(body.excludedRoutes).toEqual(['/preview-secrete'])
+  })
+})
+
 describe('GET /status — panne de base de données', () => {
   it('répond 503 sans jamais affirmer que le site est ouvert', async () => {
     // Régression : un HTTP 200 `{enabled: false}` disait « pas de maintenance »
@@ -209,6 +260,8 @@ function makeTrackReq(rows: TrackedRow[], ip: string): PayloadRequest {
     headers: new Headers({ 'x-forwarded-for': ip, 'user-agent': 'Mozilla/5.0' }),
     json: async () => ({ path: '/' }),
     payload: {
+      // Views are recorded during maintenance only.
+      findGlobal: async () => ({ enabled: true }),
       create: async (args: TrackedRow) => {
         rows.push(args)
         return {}
@@ -272,5 +325,21 @@ describe('POST /track — mode de stockage de l IP', () => {
     // Même /24, seau distinct.
     const neighbour = await handler(makeTrackReq(rows, '198.51.100.11'))
     expect(neighbour.status).toBe(200)
+  })
+})
+
+describe('GET /status — sans adresse fiable', () => {
+  it('ne bloque pas tout le monde après 60 appels quand trustProxy est faux', async () => {
+    const handler = createStatusHandler('maintenance', false)
+    for (let i = 0; i < 60; i++) await handler(makeReq({}))
+    expect((await handler(makeReq({}))).status).toBe(200)
+  })
+})
+
+describe('GET /unsubscribe — sans adresse fiable', () => {
+  it('ne refuse pas un désinscrit parce que d autres ont appelé avant lui', async () => {
+    const handler = createUnsubscribeHandler('maintenance-subscribers', false)
+    for (let i = 0; i < 10; i++) await handler(makeReq({}))
+    expect((await handler(makeReq({}))).status).not.toBe(429)
   })
 })
