@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- **Higher supported versions; installing over an older one now fails (npm) or warns (pnpm,
+  yarn).** `payload` and `@payloadcms/*` need `^3.90.0` (was `^3.79.1`), `next` needs `>=15.5.28`
+  on the 15 line or `>=16.4.5` on the 16 line (was `^15.0.0 || ^16.0.0`), Node.js needs 22 or
+  later (was 18). The previous ranges accepted releases with published critical advisories and
+  end-of-life Node.js versions. Check the versions your application actually resolves.
+
+### Upgrade notes
+
+- **Correction: 0.9.0 did change the schema of applications whose config has a `jobs` key**,
+  although its notes said otherwise. The scheduled retention task adds a `meta` column to
+  `payload_jobs` and a `payload-jobs-stats` global; without a migration, queueing any job fails.
+  Run `payload migrate:create` then `payload migrate` (see "Upgrading" in the README).
+
 ### Security
 
 - **Maintenance rights now follow `access.admin`.** A user of the admin collection must also pass
@@ -52,11 +67,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- README: the `proxy.ts` variant of the Quick Start for Next.js 16.
+- CI runs the checks a second time on Next.js 16 with the latest Payload release.
 - `lockDocuments` plugin option: set it to `false` before removing the plugin. Default unchanged, so
   upgrading changes no schema.
 
 ### Changed
 
+- Every Local API call states `overrideAccess: true`. No change on Payload 3, where it is the
+  default; it stops depending on that default.
+- Publishing now runs the dependency audit and stops on a high or critical advisory.
 - On SQLite, the uninstaller keeps the package installed (exit code non-zero) while the database
   still links the plugin collections to the document locks.
 - `purge-data.mjs` run by hand now needs `--confirm` to delete; `--dry-run` only counts.
@@ -88,6 +108,8 @@ Maintenance release. No change to the plugin's runtime code, options or schema: 
 ## [0.9.0] - 2026-09-08
 
 _Quality, accessibility and compliance — **not** a security release. No flaw is closed here, nothing in 0.8.0 becomes unsafe by waiting, and there is no reason to rush this one out. It settles what an audit left open and the angles that audit never looked at: the visitor IPs this plugin writes are truncated before they reach the database and finally have a retention, the components it injects into the admin can no longer take the whole Payload panel down with them, the newsletter field is usable with a screen reader and a keyboard, and uninstalling the plugin now takes its data with it. **No schema change, no migration to generate, and no breaking change** — the API only grows._
+
+> Correction: applications whose config has a `jobs` key do need a migration for this release, see the "Upgrade notes" of the next one.
 
 ### Fixed
 

@@ -65,6 +65,7 @@ export function createMaintenanceGlobal(
               let duration: string | undefined
               if (!doc.enabled && previousDoc?.enabled) {
                 const lastActivation = await req.payload.find({
+                  overrideAccess: true,
                   collection: historySlug as any,
                   where: { action: { equals: 'activated' } },
                   sort: '-timestamp',
@@ -81,6 +82,7 @@ export function createMaintenanceGlobal(
               }
 
               await req.payload.create({
+                overrideAccess: true,
                 collection: historySlug as any,
                 data: {
                   action,
@@ -856,6 +858,7 @@ export async function fireWebhook(
     if (payload && webhookLogsSlug) {
       payload
         .create({
+          overrideAccess: true,
           collection: webhookLogsSlug,
           data: {
             webhookUrl: webhook.url,
@@ -930,6 +933,7 @@ export async function fireWebhook(
         // Log success to webhook logs collection
         if (payload && webhookLogsSlug) {
           payload.create({
+            overrideAccess: true,
             collection: webhookLogsSlug,
             data: {
               webhookUrl: webhook.url,
@@ -973,6 +977,7 @@ export async function fireWebhook(
     // Log failure to webhook logs collection
     if (payload && webhookLogsSlug) {
       payload.create({
+        overrideAccess: true,
         collection: webhookLogsSlug,
         data: {
           webhookUrl: webhook.url,
@@ -990,6 +995,7 @@ export async function fireWebhook(
     // Log failure to maintenance history collection
     if (payload && historySlug) {
       payload.create({
+        overrideAccess: true,
         collection: historySlug,
         data: {
           action: 'webhook-failed',

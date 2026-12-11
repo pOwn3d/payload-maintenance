@@ -293,6 +293,7 @@ export function createNewsletterHandler(
       if (enableSubscribers) {
         // Check for duplicate
         const existing = await req.payload.find({
+          overrideAccess: true,
           collection: subscribersSlug as any,
           where: { email: { equals: email } },
           limit: 1,
@@ -306,6 +307,7 @@ export function createNewsletterHandler(
         }
 
         await req.payload.create({
+          overrideAccess: true,
           collection: subscribersSlug as any,
           data: {
             email,
@@ -346,6 +348,7 @@ export function createSubscribersExportHandler(
       let page = 1
       while (true) {
         const result = await req.payload.find({
+          overrideAccess: true,
           collection: subscribersSlug as any,
           limit: 500,
           page,
@@ -396,13 +399,14 @@ export function createStatsHandler(
       if (enableSubscribers) {
         // `limit: 0` in Payload means "no pagination", not "no document": it
         // loaded and hydrated the whole subscribers table just to read an int.
-        const subs = await req.payload.count({ collection: subscribersSlug as any })
+        const subs = await req.payload.count({ overrideAccess: true, collection: subscribersSlug as any })
         subscribersCount = subs.totalDocs
       }
 
       let recentHistory: any[] = []
       if (enableHistory) {
         const history = await req.payload.find({
+          overrideAccess: true,
           collection: historySlug as any,
           limit: 10,
           sort: '-timestamp',
@@ -451,6 +455,7 @@ export function createTrackViewHandler(
 
       // Fire-and-forget insert — don't await
       req.payload.create({
+        overrideAccess: true,
         collection: analyticsSlug as any,
         data: {
           path,
@@ -492,6 +497,7 @@ export function createAnalyticsHandler(
       }
 
       const allViews = await req.payload.find({
+        overrideAccess: true,
         collection: analyticsSlug as any,
         limit: 1000,
         page,
@@ -675,6 +681,7 @@ export function createUnsubscribeHandler(
     }
 
     const result = await req.payload.find({
+      overrideAccess: true,
       collection: subscribersSlug as any,
       where: { unsubscribeToken: { equals: token } },
       limit: 1,
@@ -685,6 +692,7 @@ export function createUnsubscribeHandler(
     }
 
     await req.payload.delete({
+      overrideAccess: true,
       collection: subscribersSlug as any,
       id: result.docs[0].id,
     })

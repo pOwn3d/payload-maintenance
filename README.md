@@ -90,22 +90,20 @@ yarn add @consilioweb/payload-maintenance
 
 | Package | Version | Required |
 |---------|---------|----------|
-| `payload` | `^3.79.1` | **Yes** |
-| `@payloadcms/next` | `^3.79.1` | Optional (admin view) |
-| `@payloadcms/ui` | `^3.79.1` | Optional (admin UI) |
-| `@payloadcms/translations` | `^3.79.1` | Optional (i18n) |
-| `next` | `^15.0.0 \|\| ^16.0.0` | Optional (middleware, admin view) |
+| `payload` | `^3.90.0` | **Yes** |
+| `@payloadcms/next` | `^3.90.0` | Optional (admin view) |
+| `@payloadcms/ui` | `^3.90.0` | Optional (admin UI) |
+| `@payloadcms/translations` | `^3.90.0` | Optional (i18n) |
+| `next` | `>=15.5.28 <16.0.0 \|\| >=16.4.5 <17.0.0` | Optional (middleware, admin view) |
 | `react` | `^19.0.0` | Optional (client components) |
 | `react-dom` | `^19.0.0` | Optional (client components) |
 
 > [!IMPORTANT]
-> **The Payload floor is `3.79.1`, not `3.0.0`.** Payload below `3.79.1` is vulnerable to a
-> pre-authentication account takeover ([GHSA-hp5w-3hxx-vmwf](https://github.com/payloadcms/payload/security/advisories/GHSA-hp5w-3hxx-vmwf))
-> and to an SQL injection. Nothing in this plugin needs an API newer than Payload 3.0 —
-> the floor is a security floor, and the `@payloadcms/*` packages ship in lockstep with
-> `payload`, so they carry the same one. Payload `>= 3.79.1` in turn requires Next.js 15+
-> and React 19, which the ranges above now state instead of pretending to support
-> Next 14 / React 18.
+> **The floors are security floors.** Payload below `3.90.0` and Next.js below `15.5.28`
+> (or `16.4.5` on the 16 line) have published critical advisories. Nothing in this plugin needs
+> a newer API. The `@payloadcms/*` packages ship in lockstep with `payload`, so keep them all on
+> the same version. `@payloadcms/next` has its own Next.js range, which does not list the `15.5`
+> line: check it before choosing a version, Next.js 16 satisfies both.
 
 > [!IMPORTANT]
 > **Next.js 16 + Turbopack — known issue.** With Next.js 16 and Turbopack (the default bundler) you may hit a `createContext is not a function` error during `next build`. This is a Payload CMS issue ([#15429](https://github.com/payloadcms/payload/issues/15429), [#14330](https://github.com/payloadcms/payload/discussions/14330)), not specific to this plugin.
@@ -154,6 +152,26 @@ import { createMaintenanceMiddleware } from '@consilioweb/payload-maintenance/mi
 const maintenanceMiddleware = createMaintenanceMiddleware()
 
 export async function middleware(request: NextRequest) {
+  const maintenanceResponse = await maintenanceMiddleware(request)
+  if (maintenanceResponse) return maintenanceResponse
+  return NextResponse.next()
+}
+
+export const config = {
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)'],
+}
+```
+
+On **Next.js 16**, the `middleware` file convention is deprecated in favour of `proxy`. Use `src/proxy.ts` instead (keep only one of the two files):
+
+```ts
+// src/proxy.ts
+import { NextResponse, type NextRequest } from 'next/server'
+import { createMaintenanceMiddleware } from '@consilioweb/payload-maintenance/middleware'
+
+const maintenanceMiddleware = createMaintenanceMiddleware()
+
+export async function proxy(request: NextRequest) {
   const maintenanceResponse = await maintenanceMiddleware(request)
   if (maintenanceResponse) return maintenanceResponse
   return NextResponse.next()
@@ -452,9 +470,30 @@ import type { MaintenanceMiddlewareConfig } from '@consilioweb/payload-maintenan
 
 ## Upgrading
 
+### 0.9.1 -> next release
+
+**No schema change** when you come from 0.9.x. Coming from 0.8.x or older, read the next section first.
+
+The supported versions are higher, which can break an installation:
+
+- `payload` and `@payloadcms/*`: `3.90.0` or later;
+- `next`: `15.5.28` or later on the 15 line, `16.4.5` or later on the 16 line;
+- Node.js 22 or later.
+
+npm refuses to install over an older version (`ERESOLVE`); pnpm and yarn warn. Upgrade Payload and Next.js first.
+
 ### 0.8.x -> 0.9.0
 
-**No schema change. No migration to generate.** The diff against 0.8.0 touches `access`, `hooks`, `validate`, `admin.description` and `defaultValue` — none of which is a column.
+**If your Payload config has a `jobs` key, this upgrade changes your schema and needs a migration.** The plugin registers a scheduled task (the retention purge), and Payload stores scheduling data for it: a `meta` column on `payload_jobs` and a `payload-jobs-stats` global. Without the migration, queueing **any** job fails, including your own (`table payload_jobs has no column named meta` on SQLite):
+
+```bash
+pnpm payload migrate:create maintenance_jobs
+pnpm payload migrate
+```
+
+With schema push (development), restarting the dev server is enough. If your config already had a scheduled task of its own, these columns exist and the migration is empty. The task is not registered when both `enableAnalytics` and `enableSubscribers` are `false`.
+
+**Without a `jobs` key: no schema change, no migration to generate.** The collections and the global have the same columns as in 0.8.0.
 
 What changes for you:
 
@@ -519,7 +558,7 @@ maintenancePlugin({
 - Payload does not let a plugin ship migrations: `payload migrate` reads exactly one directory, the host app's (`payload.db.migrationDir`, resolved against your `cwd`). A migration file inside an npm package is never discovered.
 - **In development**, `push` syncs the schema for you — nothing to do after installing.
 - **In production**, run `payload migrate:create` then `payload migrate`. Never `push`: it is skipped as soon as `NODE_ENV=production`, and mixing it with migrations triggers Payload's data-loss warning.
-- Every release of this plugin states in its **Upgrading** section whether it changes the schema. To date, none has since 0.6.0.
+- Every release of this plugin states in its **Upgrading** section whether it changes the schema. The only one since 0.6.0 is 0.9.0, and only for configs with a `jobs` key.
 
 ## Uninstall
 
@@ -590,9 +629,9 @@ On MongoDB: `db.globals.deleteOne({ globalType: 'maintenance' })`.
 
 | Requirement | Version |
 |-------------|---------|
-| Node.js | `>=18` |
-| Payload CMS | `^3.79.1` (security floor — see [Peer Dependencies](#peer-dependencies)) |
-| Next.js | `^15.0.0 \|\| ^16.0.0` |
+| Node.js | `>=22.0.0` |
+| Payload CMS | `^3.90.0` (security floor — see [Peer Dependencies](#peer-dependencies)) |
+| Next.js | `>=15.5.28 <16.0.0 \|\| >=16.4.5 <17.0.0` |
 | React / React DOM | `^19.0.0` |
 | Database | any Payload-supported adapter (SQLite, PostgreSQL, MongoDB) |
 
