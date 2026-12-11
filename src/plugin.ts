@@ -201,6 +201,7 @@ export const maintenancePlugin =
           excludedPaths,
           pluginConfig.trustedProxyHops,
           adminOptions,
+          enableSubscribers,
         ),
       },
       {
@@ -231,17 +232,17 @@ export const maintenancePlugin =
         {
           path: `${basePath}/subscribers/export`,
           method: 'get' as const,
-          handler: createSubscribersExportHandler(subscribersSlug, adminOptions),
+          handler: createSubscribersExportHandler(subscribersSlug, adminOptions, basePath),
         },
-        {
+        ...(['get', 'post'] as const).map((method) => ({
           path: `${basePath}/unsubscribe`,
-          method: 'get' as const,
+          method,
           handler: createUnsubscribeHandler(
             subscribersSlug,
             pluginConfig.trustProxy,
             pluginConfig.trustedProxyHops,
           ),
-        },
+        })),
       )
     }
 
@@ -255,6 +256,7 @@ export const maintenancePlugin =
             pluginConfig.trustProxy,
             pluginConfig.trustedProxyHops,
             analyticsIpMode,
+            globalSlug,
           ),
         },
         {

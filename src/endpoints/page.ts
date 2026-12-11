@@ -139,14 +139,17 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
 .m-sep-dot:nth-child(2){animation-delay:.5s}
 
 /* Newsletter */
-.m-newsletter{display:flex;gap:.5rem;width:100%;max-width:440px;margin-bottom:1.5rem}
-.m-newsletter input{flex:1;padding:.7rem 1rem;border-radius:.5rem;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);font-size:.9rem;backdrop-filter:blur(8px);transition:border-color .2s}
+.m-newsletter{display:flex;flex-wrap:wrap;gap:.5rem;width:100%;max-width:440px;margin-bottom:1.5rem}
+.m-consent{display:flex;gap:.5rem;align-items:flex-start;flex-basis:100%;text-align:left;font-size:.8rem;line-height:1.5;cursor:pointer}
+.m-consent input{margin-top:.2rem;width:1rem;height:1rem;flex:none}
+.m-newsletter input{flex:1;min-width:0;padding:.7rem 1rem;border-radius:.5rem;border:1px solid rgba(255,255,255,.15);background:rgba(255,255,255,.06);font-size:.9rem;backdrop-filter:blur(8px);transition:border-color .2s}
 /* outline:none used to be in the rule above, with nothing put back: a keyboard
    user had no way to tell the field was focused. Unlike the inline style on the
    React renderer, CSS can carry a real replacement, so this one gets a designed
    ring rather than just the browser default. currentColor follows the
    configured text colour, which is readable on the configured background. */
 .m-newsletter input:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.m-newsletter .m-consent input{flex:none;padding:0}
 .m-newsletter button{padding:.7rem 1.5rem;border-radius:.5rem;border:none;color:#fff;font-weight:600;font-size:.9rem;cursor:pointer;white-space:nowrap;transition:transform .15s,opacity .2s}
 .m-newsletter button:hover{transform:scale(1.02)}
 
@@ -192,16 +195,16 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
 
   // ─── i18n ───
   var i18n = {
-    fr: { days:'Jours',hours:'Heures',minutes:'Minutes',seconds:'Secondes',returnDate:'Retour prévu le',contact:'Nous contacter',newsletterSuccess:'Merci ! Vous serez notifié(e) du retour du site.',newsletterError:'Une erreur est survenue.',emailLabel:'Votre adresse email',followUs:'Suivez-nous',loading:'Chargement...' },
-    en: { days:'Days',hours:'Hours',minutes:'Minutes',seconds:'Seconds',returnDate:'Expected return on',contact:'Contact us',newsletterSuccess:'Thank you! You will be notified when the site is back.',newsletterError:'An error occurred. Please try again.',emailLabel:'Your email address',followUs:'Follow us',loading:'Loading...' },
-    de: { days:'Tage',hours:'Stunden',minutes:'Minuten',seconds:'Sekunden',returnDate:'Voraussichtliche Rückkehr am',contact:'Kontaktieren Sie uns',newsletterSuccess:'Danke! Sie werden benachrichtigt.',newsletterError:'Ein Fehler ist aufgetreten.',emailLabel:'Ihre E-Mail-Adresse',followUs:'Folgen Sie uns',loading:'Laden...' },
-    es: { days:'Días',hours:'Horas',minutes:'Minutos',seconds:'Segundos',returnDate:'Regreso previsto el',contact:'Contáctenos',newsletterSuccess:'¡Gracias! Le notificaremos.',newsletterError:'Ha ocurrido un error.',emailLabel:'Su direccion de correo',followUs:'Síguenos',loading:'Cargando...' },
-    it: { days:'Giorni',hours:'Ore',minutes:'Minuti',seconds:'Secondi',returnDate:'Ritorno previsto il',contact:'Contattaci',newsletterSuccess:'Grazie! Sarai avvisato.',newsletterError:'Si è verificato un errore.',emailLabel:'Il tuo indirizzo email',followUs:'Seguici',loading:'Caricamento...' },
-    pt: { days:'Dias',hours:'Horas',minutes:'Minutos',seconds:'Segundos',returnDate:'Retorno previsto em',contact:'Contacte-nos',newsletterSuccess:'Obrigado! Será notificado.',newsletterError:'Ocorreu um erro.',emailLabel:'O seu endereco de email',followUs:'Siga-nos',loading:'Carregando...' },
-    nl: { days:'Dagen',hours:'Uren',minutes:'Minuten',seconds:'Seconden',returnDate:'Verwachte terugkeer op',contact:'Neem contact op',newsletterSuccess:'Bedankt! U wordt op de hoogte gebracht.',newsletterError:'Er is een fout opgetreden.',emailLabel:'Uw e-mailadres',followUs:'Volg ons',loading:'Laden...' },
-    ja: { days:'日',hours:'時間',minutes:'分',seconds:'秒',returnDate:'復旧予定日',contact:'お問い合わせ',newsletterSuccess:'ありがとうございます！',newsletterError:'エラーが発生しました。',emailLabel:'メールアドレス',followUs:'フォロー',loading:'読み込み中...' },
-    ar: { days:'أيام',hours:'ساعات',minutes:'دقائق',seconds:'ثوانٍ',returnDate:'تاريخ العودة المتوقع',contact:'اتصل بنا',newsletterSuccess:'شكراً لك!',newsletterError:'حدث خطأ.',emailLabel:'بريدك الإلكتروني',followUs:'تابعنا',loading:'جار التحميل...' },
-    zh: { days:'天',hours:'小时',minutes:'分钟',seconds:'秒',returnDate:'预计恢复日期',contact:'联系我们',newsletterSuccess:'谢谢！',newsletterError:'发生错误。',emailLabel:'您的电子邮箱',followUs:'关注我们',loading:'加载中...' }
+    fr: { days:'Jours',hours:'Heures',minutes:'Minutes',seconds:'Secondes',returnDate:'Retour prévu le',contact:'Nous contacter',newsletterSuccess:'Merci ! Votre adresse est enregistrée.',consent:'J’accepte que mon adresse e-mail soit enregistrée pour être prévenu(e) de la réouverture du site. Je peux demander sa suppression à tout moment.',newsletterError:'Une erreur est survenue.',emailLabel:'Votre adresse email',followUs:'Suivez-nous',loading:'Chargement...' },
+    en: { days:'Days',hours:'Hours',minutes:'Minutes',seconds:'Seconds',returnDate:'Expected return on',contact:'Contact us',newsletterSuccess:'Thank you! Your address has been saved.',consent:'I agree that my e-mail address is stored so that I can be told when the site reopens. I can ask for its deletion at any time.',newsletterError:'An error occurred. Please try again.',emailLabel:'Your email address',followUs:'Follow us',loading:'Loading...' },
+    de: { days:'Tage',hours:'Stunden',minutes:'Minuten',seconds:'Sekunden',returnDate:'Voraussichtliche Rückkehr am',contact:'Kontaktieren Sie uns',newsletterSuccess:'Danke! Ihre Adresse wurde gespeichert.',consent:'Ich bin damit einverstanden, dass meine E-Mail-Adresse gespeichert wird, um über die Wiedereröffnung der Website informiert zu werden. Ich kann jederzeit ihre Löschung verlangen.',newsletterError:'Ein Fehler ist aufgetreten.',emailLabel:'Ihre E-Mail-Adresse',followUs:'Folgen Sie uns',loading:'Laden...' },
+    es: { days:'Días',hours:'Horas',minutes:'Minutos',seconds:'Segundos',returnDate:'Regreso previsto el',contact:'Contáctenos',newsletterSuccess:'¡Gracias! Su dirección ha sido guardada.',consent:'Acepto que se guarde mi dirección de correo para avisarme de la reapertura del sitio. Puedo pedir su eliminación en cualquier momento.',newsletterError:'Ha ocurrido un error.',emailLabel:'Su direccion de correo',followUs:'Síguenos',loading:'Cargando...' },
+    it: { days:'Giorni',hours:'Ore',minutes:'Minuti',seconds:'Secondi',returnDate:'Ritorno previsto il',contact:'Contattaci',newsletterSuccess:'Grazie! Il suo indirizzo è stato salvato.',consent:'Accetto che il mio indirizzo e-mail sia conservato per essere avvisato della riapertura del sito. Posso chiederne la cancellazione in qualsiasi momento.',newsletterError:'Si è verificato un errore.',emailLabel:'Il tuo indirizzo email',followUs:'Seguici',loading:'Caricamento...' },
+    pt: { days:'Dias',hours:'Horas',minutes:'Minutos',seconds:'Segundos',returnDate:'Retorno previsto em',contact:'Contacte-nos',newsletterSuccess:'Obrigado! O seu endereço foi guardado.',consent:'Aceito que o meu endereço de e-mail seja guardado para ser avisado da reabertura do site. Posso pedir a sua eliminação a qualquer momento.',newsletterError:'Ocorreu um erro.',emailLabel:'O seu endereco de email',followUs:'Siga-nos',loading:'Carregando...' },
+    nl: { days:'Dagen',hours:'Uren',minutes:'Minuten',seconds:'Seconden',returnDate:'Verwachte terugkeer op',contact:'Neem contact op',newsletterSuccess:'Bedankt! Uw adres is opgeslagen.',consent:'Ik ga ermee akkoord dat mijn e-mailadres wordt bewaard om bericht te krijgen over de heropening van de site. Ik kan op elk moment vragen het te verwijderen.',newsletterError:'Er is een fout opgetreden.',emailLabel:'Uw e-mailadres',followUs:'Volg ons',loading:'Laden...' },
+    ja: { days:'日',hours:'時間',minutes:'分',seconds:'秒',returnDate:'復旧予定日',contact:'お問い合わせ',newsletterSuccess:'ありがとうございます！アドレスを保存しました。',consent:'サイト再開のお知らせを受け取るためにメールアドレスが保存されることに同意します。削除はいつでも依頼できます。',newsletterError:'エラーが発生しました。',emailLabel:'メールアドレス',followUs:'フォロー',loading:'読み込み中...' },
+    ar: { days:'أيام',hours:'ساعات',minutes:'دقائق',seconds:'ثوانٍ',returnDate:'تاريخ العودة المتوقع',contact:'اتصل بنا',newsletterSuccess:'شكراً لك! تم حفظ عنوانك.',consent:'أوافق على حفظ عنوان بريدي الإلكتروني لإعلامي بإعادة فتح الموقع. يمكنني طلب حذفه في أي وقت.',newsletterError:'حدث خطأ.',emailLabel:'بريدك الإلكتروني',followUs:'تابعنا',loading:'جار التحميل...' },
+    zh: { days:'天',hours:'小时',minutes:'分钟',seconds:'秒',returnDate:'预计恢复日期',contact:'联系我们',newsletterSuccess:'谢谢！您的邮箱已保存。',consent:'我同意保存我的电子邮箱地址，以便在网站重新开放时通知我。我可以随时要求删除。',newsletterError:'发生错误。',emailLabel:'您的电子邮箱',followUs:'关注我们',loading:'加载中...' }
   };
 
   function t(lang, key) {
@@ -356,6 +359,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
       // plugin renders, and it had none.
       '<input type="email" id="m-nl-email" aria-label="'+esc(t(currentLang,'emailLabel'))+'" placeholder="'+esc(data.newsletterPlaceholder || 'votre@email.com')+'" required style="color:'+esc(textColor)+'">' +
       '<button type="submit" style="background:'+esc(accent)+'">'+esc(data.newsletterButtonLabel || 'Me notifier')+'</button>' +
+      '<label class="m-consent" style="color:'+esc(textColor)+'"><input type="checkbox" id="m-nl-consent" required><span>'+esc(t(currentLang,'consent'))+'</span></label>' +
       '</form></div>';
   }
 
@@ -854,7 +858,8 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
         e.preventDefault();
         var emailInput = document.getElementById('m-nl-email');
         var email = emailInput ? emailInput.value : '';
-        if (!email) return;
+        var consentBox = document.getElementById('m-nl-consent');
+        if (!email || !consentBox || !consentBox.checked) return;
         var btn = nlForm.querySelector('button');
         if (btn) { btn.disabled = true; btn.textContent = '...'; }
         fetch(NEWSLETTER_URL, {
@@ -928,11 +933,14 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
   }
 
   // ─── Track page view ───
-  fetch(TRACK_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: location.pathname })
-  }).catch(function(){});
+  // The admin preview is not a visit.
+  if (!/[?&]preview=true(&|$)/.test(location.search)) {
+    fetch(TRACK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: location.pathname })
+    }).catch(function(){});
+  }
 
   // ─── Fetch status and render ───
   fetch(STATUS_URL)

@@ -16,6 +16,8 @@ export function createMaintenanceGlobal(
   const enableScheduling = pluginConfig.enableScheduling !== false
   const historySlug = pluginConfig.historySlug ?? 'maintenance-history'
   const enableHistory = pluginConfig.enableHistory !== false
+  // Without the collection there is nowhere to keep a signup: hide the settings.
+  const noSubscribers = pluginConfig.enableSubscribers === false
   const webhookLogsSlug = pluginConfig.webhookLogsSlug ?? 'maintenance-webhook-logs'
   const allowedWebhookHosts = pluginConfig.allowedWebhookHosts
   const adminOptions = {
@@ -526,20 +528,21 @@ export function createMaintenanceGlobal(
                 type: 'checkbox',
                 label: { en: 'Show notification signup form', fr: 'Afficher le formulaire de notification' },
                 defaultValue: false,
+                admin: { hidden: noSubscribers },
               },
               {
                 name: 'newsletterPlaceholder',
                 type: 'text',
                 label: { en: 'Email placeholder', fr: 'Placeholder email' },
                 defaultValue: 'votre@email.com',
-                admin: { condition: (_: any, siblingData: any) => siblingData?.showNewsletterForm },
+                admin: { hidden: noSubscribers, condition: (_: any, siblingData: any) => siblingData?.showNewsletterForm },
               },
               {
                 name: 'newsletterButtonLabel',
                 type: 'text',
                 label: { en: 'Submit button label', fr: 'Libelle du bouton' },
                 defaultValue: 'Me notifier',
-                admin: { condition: (_: any, siblingData: any) => siblingData?.showNewsletterForm },
+                admin: { hidden: noSubscribers, condition: (_: any, siblingData: any) => siblingData?.showNewsletterForm },
               },
             ],
           },

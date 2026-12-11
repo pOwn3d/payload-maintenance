@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The signup form of the page and of `MaintenancePage` has an unticked consent box; nothing is sent
+  without it, and the API accepts `consent: true` only.
+- `/newsletter` and `/track` store nothing while maintenance is off; `/newsletter` also refuses
+  (`403`) while the form is hidden or `enableSubscribers` is `false`.
+- Subscriber addresses are no longer written in the server logs.
+- Opening an unsubscribe link now asks to confirm (`POST`), so that a mail scanner following it
+  removes nobody.
 - **Maintenance rights now follow `access.admin`.** A user of the admin collection must also pass
   that collection's `access.admin`, when it defines one, to use the admin endpoints, the global and
   the plugin collections. **Check after upgrading:** an account refused by the panel is now refused
@@ -39,6 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The signup form of the `MaintenancePage` component always failed, without a message.
+- The success message no longer promises an e-mail: the plugin sends none. The subscriber CSV gains
+  `consentAt`, `consentSource` and `unsubscribeUrl`, after the existing columns.
+- Simultaneous signups of one address no longer answer `500`; addresses are stored in lower case.
+- The admin preview is no longer counted as a visit.
 - With maintenance off, the `/maintenance` route of the site is no longer taken over by the plugin.
 - `/robots.txt` and XML sitemaps answer normally during maintenance.
 - A failing page endpoint (404, 429, 500, JSON) was displayed to visitors as the maintenance page;

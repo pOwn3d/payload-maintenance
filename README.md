@@ -10,7 +10,7 @@
 
 Taking a Payload site offline usually means hand-rolling a Next.js middleware, a static page and a way to turn it back on. This plugin ships all three: a maintenance global in the admin panel, a standalone HTML page served by the plugin itself (no route to create), and a middleware helper that returns HTTP 503 with `Retry-After` so crawlers do not de-index the site.
 
-Around that core it adds what an incident actually needs: an audit trail of who took the site down and for how long, Slack/Discord webhooks with retry, a GDPR-compliant newsletter form with unsubscribe, page-view analytics, and scheduled windows.
+Around that core it adds what an incident actually needs: an audit trail of who took the site down and for how long, Slack/Discord webhooks with retry, a notification signup form with consent and unsubscribe links, page-view analytics, and scheduled windows.
 
 Since 0.6.0 the plugin is admin-only and fails closed: the configuration global is no longer world-readable, the admin endpoints reject users from non-admin auth collections, and a running instance keeps the last state it read when the database goes down, instead of silently reopening a site in maintenance. An instance that has never read the status serves the site by default; set [`failClosed`](#when-the-status-cannot-be-read) to serve the maintenance page instead.
 
@@ -45,7 +45,7 @@ Since 0.6.0 the plugin is admin-only and fails closed: the configuration global 
 - **Scheduled maintenance** — start/end dates with auto-enable and auto-disable, applied to the public status as time passes and saved by `POST /api/maintenance/schedule-check` ([wire it to a cron](#scheduled-maintenance)). A switch made by hand outranks the window.
 - **Audit history** — every activation and deactivation is logged with who triggered it and how long the site was down, plus every webhook that exhausted its retries.
 - **Webhooks** — Slack, Discord or custom JSON, fired on every toggle, with exponential backoff (3 attempts: 1s, 2s, 4s) and a log collection.
-- **Newsletter with GDPR consent** — signup form on the page, `consent: true` required, `consentAt` / `consentSource` stored, unique unsubscribe token, duplicate prevention, admin CSV export.
+- **Signup form with consent** — an unticked box and its wording on the page and on the `MaintenancePage` component, nothing sent without it; `consentAt` / `consentSource` stored, one row per address (case ignored), CSV export with the proof of consent and an unsubscribe link per address. **The plugin sends no e-mail**: to tell people the site is back, export the CSV, send from your own mail tool and put each `unsubscribeUrl` in its message. Set `serverURL` in your Payload config so that the links carry your public address.
 - **Page-view analytics, anonymised by default** — path, referer, user agent and a truncated IP (/24 or /48) recorded while maintenance is on, with top-paths and top-referers aggregation. `analyticsIpMode` opts into the full address or into no address at all.
 - **Retention purge** — analytics dropped after 13 months by default, on demand through `DELETE /api/maintenance/analytics/purge` and daily through a Payload Jobs task when your app runs the job system. No `setInterval`, so nothing duplicates behind several instances.
 - **Uninstaller** — `npx maintenance-uninstall` deletes the plugin's documents through the Payload Local API (renamed collections via `--slugs`) instead of leaving visitor IPs behind with no UI to erase them.
@@ -373,11 +373,12 @@ Paths are relative to `endpointBasePath` (default `/maintenance`) under Payload'
 |--------|------|--------|-------------|
 | `GET` | `/api/maintenance/status` | Public | Public status subset. Outside maintenance, only an admin gets the page settings; anyone else gets `enabled`, `isAuthenticated` and `showDashboardToggle`. Answers `503` with `Retry-After: 10` if the global cannot be read |
 | `POST` | `/api/maintenance/toggle` | Admin | Turn maintenance on or off |
-| `POST` | `/api/maintenance/newsletter` | Public | Newsletter signup — requires `{ email, consent: true }` |
+| `POST` | `/api/maintenance/newsletter` | Public | Signup — requires `{ email, consent: true }`. Answers `403` while maintenance is off, the form is hidden or `enableSubscribers` is `false` |
 | `GET` | `/api/maintenance/stats` | Admin | Subscriber count and recent history |
 | `GET` | `/api/maintenance/subscribers/export` | Admin | CSV export (only when `enableSubscribers`) |
-| `GET` | `/api/maintenance/unsubscribe` | Public | Unsubscribe by token (only when `enableSubscribers`) |
-| `POST` | `/api/maintenance/track` | Public | Record a page view (only when `enableAnalytics`) |
+| `GET` | `/api/maintenance/unsubscribe` | Public | Page asking to confirm, by token (only when `enableSubscribers`). Changes nothing |
+| `POST` | `/api/maintenance/unsubscribe` | Public | Removes the address of that token |
+| `POST` | `/api/maintenance/track` | Public | Record a page view (only when `enableAnalytics`). Records nothing while maintenance is off |
 | `GET` | `/api/maintenance/analytics` | Admin | Analytics data (only when `enableAnalytics`) |
 | `DELETE` | `/api/maintenance/analytics/purge` | Admin | Run the retention purge now. Always registered, including when analytics are off, because `subscribersRetentionDays` may still be set |
 | `POST` | `/api/maintenance/schedule-check` | Admin | Apply the scheduled window (only when `enableScheduling`) |

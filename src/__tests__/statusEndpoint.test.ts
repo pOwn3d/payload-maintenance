@@ -43,6 +43,14 @@ const readStatus = async (global: Record<string, unknown>, mediaSlug = 'media') 
   return { res, body: (await res.json()) as Record<string, unknown> }
 }
 
+describe('GET /status — formulaire d inscription', () => {
+  it('n annonce pas de formulaire quand la collection d abonnés est désactivée', async () => {
+    const handler = createStatusHandler('maintenance', true, 'media', [], 1, {}, false)
+    const res = await handler(makeReq({ global: { enabled: true, showNewsletterForm: true } }))
+    expect(((await res.json()) as { showNewsletterForm: boolean }).showNewsletterForm).toBe(false)
+  })
+})
+
 describe('GET /status — URL des médias', () => {
   it('sert l URL fournie par Payload plutôt qu un chemin reconstruit', async () => {
     // Régression de priorité d'opérateurs : l'URL réelle (souvent celle d'un
@@ -252,6 +260,8 @@ function makeTrackReq(rows: TrackedRow[], ip: string): PayloadRequest {
     headers: new Headers({ 'x-forwarded-for': ip, 'user-agent': 'Mozilla/5.0' }),
     json: async () => ({ path: '/' }),
     payload: {
+      // Views are recorded during maintenance only.
+      findGlobal: async () => ({ enabled: true }),
       create: async (args: TrackedRow) => {
         rows.push(args)
         return {}
