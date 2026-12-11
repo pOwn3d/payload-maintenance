@@ -830,3 +830,29 @@ describe('MNT2-04 — amplification vers /me et éviction du cache', () => {
     expect(calls.filter((url) => url.endsWith('/me')).length).toBe(avant)
   }, 20_000)
 })
+
+describe('hote avec son propre routes.api', () => {
+  it('`apiRoute` deplace le statut, la page, /me et le chemin laisse ouvert', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', async (input: unknown) => {
+      const url = String(input)
+      calls.push(url)
+      if (url.endsWith('/status')) return Response.json({ enabled: true, authBypass: true })
+      if (url.endsWith('/me')) return Response.json({ user: null })
+      return htmlPage('<h1>en travaux</h1>')
+    })
+    const middleware = await makeMiddleware({ apiRoute: '/backend' })
+
+    expect(await middleware(request('/backend/posts'))).toBeNull()
+    const res = await middleware(request('/', { cookie: 'payload-token=eyJhbGciOiJIUzI1NiJ9.eyJpZCI6MX0.signature' }))
+
+    expect(res?.status).toBe(503)
+    expect(calls).toEqual([
+      'https://site.test/backend/maintenance/status',
+      'https://site.test/backend/users/me',
+      'https://site.test/backend/maintenance/page',
+    ])
+    // `/api` n est plus l API : c est une page du site comme une autre.
+    expect((await middleware(request('/api/anything')))?.status).toBe(503)
+  })
+})

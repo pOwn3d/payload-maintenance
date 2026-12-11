@@ -1,4 +1,5 @@
 import type { PayloadRequest } from 'payload'
+import type React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
@@ -153,5 +154,22 @@ describe('MaintenanceView — garde d autorisation de la vue admin', () => {
     expect(
       await render(makeProps({ collection: 'customers' }, { adminRoute: '/back-office' })),
     ).toBe('/back-office/unauthorized')
+  })
+})
+
+describe('MaintenanceView — chemins de l hote', () => {
+  it('donne au tableau de bord l adresse de l API et de la configuration', async () => {
+    const props = makeProps({ collection: 'users' }, { adminRoute: '/panel' })
+    Object.assign(props, { basePath: '/maint', globalSlug: 'travaux' })
+    ;(props.initPageResult.req.payload.config.routes as { api?: string }).api = '/backend'
+
+    const element = (await MaintenanceView(props)) as React.ReactElement<{
+      children: React.ReactElement<{ children: React.ReactElement }>
+    }>
+
+    expect(element.props.children.props.children.props).toEqual({
+      basePath: '/backend/maint',
+      configHref: '/panel/globals/travaux',
+    })
   })
 })

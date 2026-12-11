@@ -58,56 +58,60 @@ export function createMaintenanceGlobal(
           // Log history on toggle. The button also counts when the stored value
           // does not move: it then ends or overrides a window no cron had saved.
           const switched = doc.enabled !== previousDoc?.enabled || req.context.maintenanceToggle
-          if (enableHistory && switched) {
-            try {
-              const action = doc.enabled ? 'activated' : 'deactivated'
-              const triggeredBy = req.user?.email || 'system'
+          if (switched) {
+            const action = doc.enabled ? 'activated' : 'deactivated'
+            const triggeredBy = req.user?.email || 'system'
 
-              // Calculate duration if deactivating
-              let duration: string | undefined
-              if (!doc.enabled && previousDoc?.enabled) {
-                const lastActivation = await req.payload.find({
+            // The history and the webhooks are separate features: neither
+            // switching the first off nor a failed write may silence the second.
+            if (enableHistory) {
+              try {
+                // Calculate duration if deactivating
+                let duration: string | undefined
+                if (!doc.enabled && previousDoc?.enabled) {
+                  const lastActivation = await req.payload.find({
+                    overrideAccess: true,
+                    collection: historySlug as any,
+                    where: { action: { equals: 'activated' } },
+                    sort: '-timestamp',
+                    limit: 1,
+                  })
+                  if (lastActivation.docs[0]?.timestamp) {
+                    const start = new Date(lastActivation.docs[0].timestamp as string).getTime()
+                    const end = Date.now()
+                    const diffMs = end - start
+                    const hours = Math.floor(diffMs / 3600000)
+                    const minutes = Math.floor((diffMs % 3600000) / 60000)
+                    duration = hours > 0 ? `${hours}h ${minutes}min` : `${minutes}min`
+                  }
+                }
+
+                await req.payload.create({
                   overrideAccess: true,
                   collection: historySlug as any,
-                  where: { action: { equals: 'activated' } },
-                  sort: '-timestamp',
-                  limit: 1,
-                })
-                if (lastActivation.docs[0]?.timestamp) {
-                  const start = new Date(lastActivation.docs[0].timestamp as string).getTime()
-                  const end = Date.now()
-                  const diffMs = end - start
-                  const hours = Math.floor(diffMs / 3600000)
-                  const minutes = Math.floor((diffMs % 3600000) / 60000)
-                  duration = hours > 0 ? `${hours}h ${minutes}min` : `${minutes}min`
-                }
-              }
-
-              await req.payload.create({
-                overrideAccess: true,
-                collection: historySlug as any,
-                data: {
-                  action,
-                  triggeredBy,
-                  timestamp: new Date().toISOString(),
-                  duration,
-                  details: {
-                    template: doc.template,
-                    messagesCount: doc.messages?.length || 0,
+                  data: {
+                    action,
+                    triggeredBy,
+                    timestamp: new Date().toISOString(),
+                    duration,
+                    details: {
+                      template: doc.template,
+                      messagesCount: doc.messages?.length || 0,
+                    },
                   },
-                },
-              })
-
-              // Fire webhooks with retry and logging
-              const webhooks = doc.webhooks as any[]
-              if (webhooks?.length) {
-                for (const webhook of webhooks) {
-                  if (!webhook.enabled || !webhook.url) continue
-                  fireWebhook(webhook, action, triggeredBy, req.payload.logger, req.payload, webhookLogsSlug, historySlug, allowedWebhookHosts).catch(() => {})
-                }
+                })
+              } catch (e) {
+                req.payload.logger.error(`[maintenance] History error: ${e}`)
               }
-            } catch (e) {
-              req.payload.logger.error(`[maintenance] History/webhook error: ${e}`)
+            }
+
+            // Fire webhooks with retry and logging
+            const webhooks = doc.webhooks as any[]
+            if (webhooks?.length) {
+              for (const webhook of webhooks) {
+                if (!webhook.enabled || !webhook.url) continue
+                fireWebhook(webhook, action, triggeredBy, req.payload.logger, req.payload, webhookLogsSlug, historySlug, allowedWebhookHosts).catch(() => {})
+              }
             }
           }
         },

@@ -46,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Webhooks are sent with `enableHistory: false` too. **Check after upgrading** if you had both: the
+  webhooks saved on the global start firing.
+- Custom `endpointBasePath`, `routes.api` and `routes.admin` are followed by the dashboard, the
+  widget, the navigation links and the HTML page. Middleware: new `apiRoute` option (see "Custom
+  `routes` or `endpointBasePath`" in the README). No import map regeneration needed.
+- The navigation no longer links to a disabled dashboard, subscriber or history page.
 - Served page: `mailto:` and `tel:` buttons no longer point to `#`; the language switcher changes
   the language; the title is readable instead of a solid bar; the Lottie player is actually loaded
   (also in `MaintenancePage`); light mode now applies; `aurora` and `neon` are readable on a light

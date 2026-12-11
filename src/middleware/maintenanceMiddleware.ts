@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { checkScheduleState } from '../utils/schedule.js'
 import { resolveClientIP } from '../utils/clientIp.js'
+import { trimRoute } from '../utils/routes.js'
 import {
   INTERNAL_TICKET_HEADER,
   sha256Hex,
@@ -22,6 +23,11 @@ export interface MaintenanceMiddlewareConfig {
 
   /** Cookie name for bypass (default: 'maintenance-bypass') */
   bypassCookieName?: string
+
+  /** Payload `routes.api` of the host (default: '/api'). The defaults of
+   *  `statusEndpoint`, `maintenancePagePath` and `excludedPaths` follow it, as
+   *  does the `/me` call of the auth bypass. */
+  apiRoute?: string
 
   /** Endpoint path to check maintenance status (default: '/api/maintenance/status') */
   statusEndpoint?: string
@@ -287,6 +293,7 @@ async function validateAuthToken(
   authCookieName: string,
   /** '' when no address can be attributed to the caller — see the throttle note. */
   clientIP: string,
+  apiRoute: string,
 ): Promise<boolean> {
   if (!looksLikeAuthToken(token)) return false
 
@@ -318,7 +325,7 @@ async function validateAuthToken(
     // The token also travels as `Authorization`: with `serverURL` or `csrf` set,
     // Payload ignores a cookie that comes without `Origin` or `Sec-Fetch-Site`,
     // which a server-side call has neither of.
-    const meRes = await fetch(`${origin}/api/${usersCollectionSlug}/me`, {
+    const meRes = await fetch(`${origin}${apiRoute}/${usersCollectionSlug}/me`, {
       headers: { Authorization: `JWT ${token}`, Cookie: `${authCookieName}=${token}` },
       cache: 'no-store',
     } as RequestInit)
@@ -488,11 +495,12 @@ export function matchesPathPrefix(pathname: string, prefix: string): boolean {
 }
 
 export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig = {}) {
-  const excludedPaths = config.excludedPaths ?? ['/admin', '/api']
+  const apiRoute = trimRoute(config.apiRoute ?? '/api')
+  const excludedPaths = config.excludedPaths ?? ['/admin', apiRoute]
   const cacheDuration = config.cacheDuration ?? 10
   const bypassCookieName = config.bypassCookieName ?? 'maintenance-bypass'
-  const statusEndpoint = config.statusEndpoint ?? '/api/maintenance/status'
-  const maintenancePagePath = config.maintenancePagePath ?? '/api/maintenance/page'
+  const statusEndpoint = config.statusEndpoint ?? `${apiRoute}/maintenance/status`
+  const maintenancePagePath = config.maintenancePagePath ?? `${apiRoute}/maintenance/page`
   const enableAuthBypass = config.authBypass !== false
   const authCookieName = config.authCookieName ?? 'payload-token'
   const usersCollectionSlug = config.usersCollectionSlug ?? 'users'
@@ -572,6 +580,7 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
           usersCollectionSlug,
           authCookieName,
           clientIP,
+          apiRoute,
         )
         if (isValid) return null
       }

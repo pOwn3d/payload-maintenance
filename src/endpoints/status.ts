@@ -7,6 +7,7 @@ import { resolveClientIP } from '../utils/clientIp.js'
 import { INTERNAL_TICKET_HEADER, verifyInternalTicket } from '../utils/bypassToken.js'
 import { anonymizeIp, type AnalyticsIpMode } from '../utils/anonymizeIp.js'
 import { runRetentionPurge, type RetentionOptions } from '../utils/retention.js'
+import { trimRoute } from '../utils/routes.js'
 
 /**
  * Quote every CSV cell and neutralise spreadsheet formula injection.
@@ -20,7 +21,7 @@ function csvCell(value: unknown): string {
   return `"${guarded.replace(/"/g, '""')}"`
 }
 
-function resolveMediaUrl(media: any, mediaSlug: string): string | null {
+function resolveMediaUrl(media: any, mediaSlug: string, apiRoute = '/api'): string | null {
   if (!media) return null
   // An unpopulated relation is a bare id — a string on Mongo, a number on
   // SQLite/Postgres. The numeric case already fell through to null, but the
@@ -32,7 +33,7 @@ function resolveMediaUrl(media: any, mediaSlug: string): string | null {
   // so the real URL served by Payload (or by the storage adapter) used to be
   // tested and then discarded in favour of a bare `/<filename>` path that 404s.
   if (media.url) return media.url as string
-  return media.filename ? `/api/${mediaSlug}/file/${media.filename}` : null
+  return media.filename ? `${trimRoute(apiRoute)}/${mediaSlug}/file/${media.filename}` : null
 }
 
 /**
@@ -170,10 +171,10 @@ export function createStatusHandler(
         excludedRoutes,
         authBypass: maintenance.authBypass !== false,
         // Media
-        logoUrl: resolveMediaUrl(maintenance.logo, mediaSlug) || null,
-        backgroundImageUrl: resolveMediaUrl(maintenance.backgroundImage, mediaSlug) || null,
-        faviconUrl: resolveMediaUrl(maintenance.favicon, mediaSlug) || null,
-        splitImageUrl: resolveMediaUrl(maintenance.splitImage, mediaSlug) || null,
+        logoUrl: resolveMediaUrl(maintenance.logo, mediaSlug, req.payload.config?.routes?.api) || null,
+        backgroundImageUrl: resolveMediaUrl(maintenance.backgroundImage, mediaSlug, req.payload.config?.routes?.api) || null,
+        faviconUrl: resolveMediaUrl(maintenance.favicon, mediaSlug, req.payload.config?.routes?.api) || null,
+        splitImageUrl: resolveMediaUrl(maintenance.splitImage, mediaSlug, req.payload.config?.routes?.api) || null,
         videoUrl: (maintenance.videoUrl as string) || null,
         // Design
         backgroundColor: maintenance.backgroundColor || '#0f172a',

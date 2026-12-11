@@ -209,7 +209,7 @@ Each was re-examined rather than assumed dead. Four cannot be wired at all witho
 | `globalSlug` | `string` | `'maintenance'` | Slug of the configuration global |
 | `endpointBasePath` | `string` | `'/maintenance'` | Prefix for every API endpoint |
 | `languages` | `{ label: string; value: string }[]` | `[{ Francais, fr }, { English, en }]` | Languages offered for the maintenance page messages |
-| `excludedPaths` | `string[]` | `['/admin', '/api']` | Paths reported as always accessible by `GET /status`. The Next.js middleware has its own `excludedPaths` and does not read this one — keep both in sync |
+| `excludedPaths` | `string[]` | `[routes.admin, routes.api]` | Paths reported as always accessible by `GET /status`. The Next.js middleware has its own `excludedPaths` and does not read this one — keep both in sync |
 | `addDashboardView` | `boolean` | `true` | Register the admin view at `/admin/maintenance` |
 | `showDashboardToggle` | `boolean` | `true` | Show the toggle widget on the main admin dashboard |
 | `mediaCollectionSlug` | `string` | `'media'` | Collection used for logo, favicon, background and split image uploads |
@@ -246,6 +246,7 @@ Everything passed to `createMaintenanceMiddleware()`.
 | `apiUrl` | `string` | Request origin | Base URL of the Payload API |
 | `excludedPaths` | `string[]` | `['/admin', '/api']` | Never-blocked paths, matched on segment boundaries |
 | `cacheDuration` | `number` | `10` | Status cache, in seconds |
+| `apiRoute` | `string` | `'/api'` | Payload `routes.api` of the host. The defaults of `statusEndpoint`, `maintenancePagePath` and `excludedPaths` follow it, as does the auth-bypass `/me` call |
 | `statusEndpoint` | `string` | `'/api/maintenance/status'` | Status endpoint to poll |
 | `maintenancePagePath` | `string` | `'/api/maintenance/page'` | Standalone HTML page endpoint to serve |
 | `return503` | `boolean` | `true` | Answer HTTP 503 instead of 200 |
@@ -277,6 +278,22 @@ createMaintenanceMiddleware({ excludedPaths: ['/backoffice', '/api'] }) // route
 ```
 
 Set the plugin option `excludedPaths` to the same list.
+
+### Custom `routes` or `endpointBasePath`
+
+The plugin's admin screens and its HTML page follow `routes.admin`, `routes.api` and `endpointBasePath` on their own. The middleware runs apart from the Payload config: tell it.
+
+```ts
+// routes: { admin: '/backoffice', api: '/backend' }, endpointBasePath: '/maint'
+createMaintenanceMiddleware({
+  apiRoute: '/backend',
+  excludedPaths: ['/backoffice', '/backend'],
+  statusEndpoint: '/backend/maint/status',
+  maintenancePagePath: '/backend/maint/page',
+})
+```
+
+`apiRoute` alone is enough when only `routes.api` changes (add `excludedPaths` for a renamed admin). With the React component, pass `<MaintenancePage statusEndpoint="/backend/maint/status" />`. The `/api/...` paths in this README read accordingly.
 
 ### When the status cannot be read
 
@@ -386,7 +403,7 @@ Paths are relative to `endpointBasePath` (default `/maintenance`) under Payload'
 | `GET` | `/api/maintenance/analytics` | Admin | Analytics data (only when `enableAnalytics`) |
 | `DELETE` | `/api/maintenance/analytics/purge` | Admin | Run the retention purge now. Always registered, including when analytics are off, because `subscribersRetentionDays` may still be set |
 | `POST` | `/api/maintenance/schedule-check` | Admin | Apply the scheduled window (only when `enableScheduling`) |
-| `GET` | `/api/maintenance/config` | Public | Slugs and base path, used by the admin nav link and dashboard |
+| `GET` | `/api/maintenance/config` | Public | Slugs and base path |
 | `GET` | `/api/maintenance/page` | Public | Standalone HTML maintenance page |
 | `GET` | `/api/maintenance/presets` | Public | List the available presets |
 | `POST` | `/api/maintenance/presets/apply` | Admin | Apply a preset to the global |

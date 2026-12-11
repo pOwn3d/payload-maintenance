@@ -1,5 +1,6 @@
 import type { PayloadHandler } from 'payload'
 import { LOTTIE_PLAYER } from '../utils/lottiePlayer.js'
+import { trimRoute } from '../utils/routes.js'
 
 /**
  * Standalone HTML maintenance page endpoint.
@@ -7,10 +8,11 @@ import { LOTTIE_PLAYER } from '../utils/lottiePlayer.js'
  * /api/maintenance/status and renders the appropriate template client-side.
  */
 export function createMaintenancePageHandler(basePath: string): PayloadHandler {
-  return async () => {
-    const statusUrl = `/api${basePath}/status`
-    const newsletterUrl = `/api${basePath}/newsletter`
-    const trackUrl = `/api${basePath}/track`
+  return async (req) => {
+    const apiPath = `${trimRoute(req.payload?.config?.routes?.api ?? '/api')}${basePath}`
+    const statusUrl = `${apiPath}/status`
+    const newsletterUrl = `${apiPath}/newsletter`
+    const trackUrl = `${apiPath}/track`
 
     const html = `<!DOCTYPE html>
 <html lang="en">

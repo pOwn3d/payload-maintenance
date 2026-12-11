@@ -134,9 +134,17 @@ function dt(lang: string, key: string): string {
 }
 
 /** Default API base path — updated dynamically from /api/maintenance/config */
-const DEFAULT_BASE_PATH = '/api/maintenance'
+export interface MaintenanceDashboardProps {
+  /** API path of the plugin endpoints (`routes.api` + `endpointBasePath`). */
+  basePath?: string
+  /** Admin address of the maintenance global. */
+  configHref?: string
+}
 
-export const MaintenanceDashboard: React.FC = () => {
+export const MaintenanceDashboard: React.FC<MaintenanceDashboardProps> = ({
+  basePath = '/api/maintenance',
+  configHref = '/admin/globals/maintenance',
+}) => {
   const [status, setStatus] = useState<MaintenanceStatus | null>(null)
   /** Why the last /status call failed — `null` while it succeeds. Kept apart
    *  from `status` so the view can tell "not loaded yet" from "unavailable". */
@@ -152,20 +160,7 @@ export const MaintenanceDashboard: React.FC = () => {
   /** Preset clicked and waiting for the confirmation. */
   const [pendingPreset, setPendingPreset] = useState<PresetInfo | null>(null)
   const [presetError, setPresetError] = useState<string | null>(null)
-  const [basePath, setBasePath] = useState(DEFAULT_BASE_PATH)
-  const [globalSlug, setGlobalSlug] = useState('maintenance')
   const lang = useDashboardLang()
-
-  // Fetch plugin config once to get the actual basePath
-  useEffect(() => {
-    fetch(`${DEFAULT_BASE_PATH}/config`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.basePath) setBasePath(`/api${data.basePath}`)
-        if (data?.globalSlug) setGlobalSlug(data.globalSlug)
-      })
-      .catch((err) => console.warn('[maintenance] Failed to fetch config', err))
-  }, [])
 
   const fetchAll = useCallback(async () => {
     try {
@@ -470,7 +465,7 @@ export const MaintenanceDashboard: React.FC = () => {
       <div style={{ padding: '1rem', borderRadius: '0.5rem', background: 'rgba(59,130,246,0.08)', border: '1px solid rgba(59,130,246,0.2)' }}>
         <p style={{ margin: 0, fontSize: '0.9rem' }}>
           {dt(lang, 'advancedConfig')}{' '}
-          <a href={`/admin/globals/${globalSlug}`} style={{ color: '#3b82f6', fontWeight: 600 }}>{dt(lang, 'editGlobal')}</a>.
+          <a href={configHref} style={{ color: '#3b82f6', fontWeight: 600 }}>{dt(lang, 'editGlobal')}</a>.
         </p>
       </div>
     </div>

@@ -6,18 +6,30 @@ import React from 'react'
 import { redirect } from 'next/navigation'
 import { MaintenanceViewClient, MaintenanceErrorBoundary } from './MaintenanceViewClient.js'
 import { isMaintenanceAdmin, type AdminAccessOptions } from '../utils/access.js'
+import { trimRoute } from '../utils/routes.js'
 
 /**
  * The plugin passes its admin authorization options to this view through
  * `Component.serverProps` (see `plugin.ts`), because a custom admin view gets
  * no access to the plugin config otherwise.
  */
-export type MaintenanceViewProps = AdminAccessOptions & AdminViewServerProps
+export type MaintenanceViewProps = AdminAccessOptions &
+  AdminViewServerProps & {
+    /** Plugin option `endpointBasePath`. */
+    basePath?: string
+    globalSlug?: string
+  }
 
 export const MaintenanceView = async (
   props: MaintenanceViewProps,
 ): Promise<React.ReactElement | null> => {
-  const { adminAccess, adminCollectionSlug, initPageResult } = props
+  const {
+    adminAccess,
+    adminCollectionSlug,
+    basePath = '/maintenance',
+    globalSlug = 'maintenance',
+    initPageResult,
+  } = props
   const req = initPageResult?.req
   const adminRoute = (req?.payload?.config?.routes?.admin as string | undefined) ?? '/admin'
 
@@ -84,7 +96,10 @@ export const MaintenanceView = async (
         remounts the subtree.
       */}
       <MaintenanceErrorBoundary boundaryName="MaintenanceView">
-        <MaintenanceViewClient />
+        <MaintenanceViewClient
+          basePath={`${trimRoute(req.payload.config.routes?.api ?? '/api')}${basePath}`}
+          configHref={`${trimRoute(adminRoute)}/globals/${globalSlug}`}
+        />
       </MaintenanceErrorBoundary>
     </DefaultTemplate>
   )
