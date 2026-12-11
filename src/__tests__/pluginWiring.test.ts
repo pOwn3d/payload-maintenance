@@ -41,6 +41,20 @@ describe('plugin — câblage de l autorisation vers les collections', () => {
     expect(await call(global?.access?.read, { collection: 'customers' })).toBe(false)
   })
 
+  it('detache ses collections des verrous de documents seulement sur demande', async () => {
+    // `lockDocuments: false` prepare une desinstallation. Par defaut rien ne
+    // change (aucune migration a la mise a jour), et les collections de l hote
+    // ne sont jamais touchees.
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const host = () =>
+      ({ ...baseConfig(), collections: [{ slug: 'posts', fields: [] }] }) as unknown as Config
+    const locks = async (options: { lockDocuments?: boolean }) =>
+      ((await maintenancePlugin(options)(host())).collections ?? []).map((c) => c.lockDocuments)
+
+    expect(await locks({})).toEqual([undefined, undefined, undefined, undefined, undefined])
+    expect(await locks({ lockDocuments: false })).toEqual([undefined, false, false, false, false])
+  })
+
   it('propage un adminAccess personnalisé jusqu aux collections', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const config = (await maintenancePlugin({

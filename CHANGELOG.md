@@ -16,11 +16,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   you ran it as a "dry run", check those four collections and restore them from a backup.
 - **`npx maintenance-uninstall` did nothing under npm** and exited 0: the binary is a symlink and
   was not recognised as the entry point. Nothing was purged and the package stayed installed.
+- **The `DROP TABLE` statements printed by the uninstaller and the README broke SQLite databases.**
+  Afterwards, updating or deleting any document failed with `no such table`. Removing the plugin and
+  applying the schema without any manual statement failed the same way. Both are replaced by a
+  tested two-step removal, see "Removing the plugin and its tables" in the README. **If you ran
+  those statements:** reinstall the plugin, then restart the dev server (schema push), or, with
+  migrations, restore your backup or run again the `CREATE TABLE` and `CREATE INDEX` statements of
+  the missing `maintenance…` tables found in your migration files (a new migration does not recreate
+  them).
+- The list of tables now includes `maintenance_messages`, `maintenance_social_links` and
+  `maintenance_webhooks`, which holds your webhook URLs.
 - The package is no longer removed when the purge fails or finds no collection; the exit code is
   non-zero. A failing bulk delete is no longer reported as a success.
 
+### Added
+
+- `lockDocuments` plugin option: set it to `false` before removing the plugin. Default unchanged, so
+  upgrading changes no schema.
+
 ### Changed
 
+- On SQLite, the uninstaller keeps the package installed (exit code non-zero) while the database
+  still links the plugin collections to the document locks.
 - `purge-data.mjs` run by hand now needs `--confirm` to delete; `--dry-run` only counts.
 - Both scripts refuse an unknown option instead of ignoring it.
 - `--slugs` naming a collection that does not exist stops the run without deleting anything.

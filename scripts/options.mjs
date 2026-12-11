@@ -1,10 +1,20 @@
 /**
- * Command-line parsing shared by the uninstaller and the purge script.
+ * What the uninstaller and the purge script share.
  *
- * Both scripts delete data, so parsing is strict: an option that is not
+ * Both scripts delete data, so command-line parsing is strict: an option that is not
  * understood stops the run. A mistyped `--dryrun` must never be read as
  * "no option, go ahead".
  */
+
+/** Exit code of purge-data.mjs: purged, but removing the plugin is not safe yet. */
+export const EXIT_STILL_LINKED = 3
+
+/** The table Payload creates for a collection or global slug on SQL adapters. */
+export const tableName = (slug) =>
+  slug
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/-/g, '_')
+    .toLowerCase()
 
 /** Characters a Payload collection slug can safely carry onto a command line. */
 const SLUG = /^[a-z0-9][a-z0-9_-]*$/i

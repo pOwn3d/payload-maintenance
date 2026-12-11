@@ -29,14 +29,16 @@
  * `--slugs` replaces the default list. Exit code: 0 when the requested action
  * was carried out, 1 when it was not (unknown option or slug, no plugin
  * collection in the config, failed delete), 2 when neither `--confirm` nor
- * `--dry-run` was given.
+ * `--dry-run` was given. With `--for-removal` (passed by the uninstaller): 3 when
+ * the documents were deleted but the SQLite database would break if the plugin
+ * were removed now (see `lockDocuments`).
  */
 
 import fs from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { getPayload } from 'payload'
 import { findConfig } from 'payload/node'
-import { parseOptions } from './options.mjs'
+import { EXIT_STILL_LINKED, parseOptions, tableName } from './options.mjs'
 
 const DEFAULT_SLUGS = [
   'maintenance-subscribers',
@@ -70,7 +72,7 @@ function commandLineArgs() {
 
 let options
 try {
-  options = parseOptions(commandLineArgs(), ['--confirm', '--dry-run'])
+  options = parseOptions(commandLineArgs(), ['--confirm', '--dry-run', '--for-removal'])
 } catch (error) {
   console.error(`  !! ${error.message}. Nothing was deleted.`)
   process.exit(1)
@@ -152,11 +154,37 @@ if (!confirmed && !dryRun) {
   await finish(2)
 }
 
-// The global cannot be deleted through the local API — Payload has no
-// `deleteGlobal`. Its row is dropped with the table, which the uninstaller
-// documents. Blanking it here would leave a half-erased singleton behind.
-console.log('')
-console.log('  Note: the "maintenance" global keeps its row until its table is dropped.')
-console.log('  The uninstaller prints the statements for SQLite, PostgreSQL and MongoDB.')
+/**
+ * SQLite only: does `payload_locked_documents_rels` still hold a foreign key on
+ * a plugin table? Read from the database, not from the config: setting
+ * `lockDocuments: false` without applying the schema changes nothing there.
+ */
+async function stillLinked() {
+  if (!payload.db.name?.includes('sqlite') || !payload.db.client?.execute) return false
+  const { rows } = await payload.db.client.execute(
+    `SELECT "table" AS name FROM pragma_foreign_key_list('payload_locked_documents_rels')`,
+  )
+  const ours = new Set([...DEFAULT_SLUGS, ...slugs].map(tableName))
+  return rows.some((row) => ours.has(row.name))
+}
 
-await finish(failures > 0 ? 1 : 0)
+const linked = failures === 0 && (await stillLinked())
+if (linked) {
+  console.log('')
+  console.log('  !! Do not remove the plugin yet: on SQLite your database would break.')
+  console.log('     1. add lockDocuments: false to maintenancePlugin({ ... })')
+  console.log('     2. apply the schema: payload migrate:create then payload migrate,')
+  console.log('        or restart the dev server if you rely on schema push (if it stops on')
+  console.log('        "index ... already exists", the change is applied: start it again)')
+  console.log('     3. run the uninstaller again')
+}
+
+// The global cannot be deleted through the local API — Payload has no
+// `deleteGlobal`. Its row goes with the table, which the uninstaller explains.
+// Blanking it here would leave a half-erased singleton behind.
+console.log('')
+console.log('  Note: the "maintenance" global keeps its content until its tables are dropped.')
+
+if (failures > 0) await finish(1)
+const removing = confirmed && options.flags.has('--for-removal')
+await finish(linked && removing ? EXIT_STILL_LINKED : 0)

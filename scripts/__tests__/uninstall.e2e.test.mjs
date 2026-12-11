@@ -74,7 +74,7 @@ describe('uninstall — real run through node_modules/.bin', () => {
   it(
     'prints its banner, deletes the documents and removes the package',
     () => {
-      const host = createHost()
+      const host = createHost({ lockDocuments: false })
       host.seed([SUBSCRIBERS, HISTORY, 'posts'])
 
       const run = host.uninstall()
@@ -95,7 +95,11 @@ describe('uninstall — real run through node_modules/.bin', () => {
   it(
     'passes --slugs down: only the named, renamed collections are emptied',
     () => {
-      const renamed = { subscribersSlug: 'newsletter-people', historySlug: 'upkeep-log' }
+      const renamed = {
+        subscribersSlug: 'newsletter-people',
+        historySlug: 'upkeep-log',
+        lockDocuments: false,
+      }
       const host = createHost(renamed)
       const all = ['newsletter-people', 'upkeep-log', 'posts']
       host.seed(all)
@@ -104,6 +108,24 @@ describe('uninstall — real run through node_modules/.bin', () => {
 
       expect(run.code).toBe(0)
       expect(host.counts(all)).toEqual({ 'newsletter-people': 0, 'upkeep-log': 3, posts: 3 })
+    },
+    TIMEOUT,
+  )
+})
+
+describe('uninstall — a SQLite database still linked to the plugin', () => {
+  it(
+    'purges, keeps the package and says what to do first',
+    () => {
+      const host = createHost()
+      host.seed([SUBSCRIBERS])
+
+      const run = host.uninstall()
+
+      expect(run.code).not.toBe(0)
+      expect(run.output).toContain('lockDocuments: false')
+      expect(host.counts([SUBSCRIBERS])).toEqual({ [SUBSCRIBERS]: 0 })
+      expect(host.packageManagerCalls()).toEqual([])
     },
     TIMEOUT,
   )

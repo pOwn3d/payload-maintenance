@@ -204,6 +204,7 @@ Each was re-examined rather than assumed dead. Four cannot be wired at all witho
 | `analyticsRetentionDays` | `number` | `395` | Days of analytics kept by the purge — 13 months, the CNIL ceiling for audience measurement. A value below `1` disables the purge instead of deleting everything |
 | `subscribersRetentionDays` | `number` | `undefined` | Days of subscribers kept by the purge. Off by default: a subscriber row is also the proof of their consent |
 | `webhookLogsSlug` | `string` | `'maintenance-webhook-logs'` | Slug of the webhook logs collection (always added) |
+| `lockDocuments` | `boolean` | `true` | Set to `false`, then apply the schema, before removing the plugin (see "Uninstall") |
 | `enableScheduling` | `boolean` | `true` | Add scheduled maintenance and the `schedule-check` endpoint |
 | `adminCollectionSlug` | `string` | Payload's admin collection (`config.admin.user`) | Collection whose users may administer maintenance mode: toggle, stats, export, analytics, presets, and read/update the global |
 | `adminAccess` | `({ req }) => boolean \| Promise<boolean>` | `undefined` | Custom authorization check for the admin endpoints, the global and the `/admin/maintenance` view. Overrides `adminCollectionSlug` — plug your own RBAC here. Note: the admin **view** additionally requires Payload's own `canAccessAdmin`, so granting maintenance to a collection outside `config.admin.user` opens the endpoints, not that page (Payload refuses that account everywhere else in `/admin` anyway) |
@@ -501,17 +502,17 @@ npx maintenance-uninstall --slugs my-subscribers,my-history,my-analytics,my-webh
 
 > **Versions 0.9.0 and 0.9.1:** do not run their uninstaller. `--dry-run` deleted the documents and `--slugs` was ignored. Update the package first.
 
-Run it while `maintenancePlugin()` is still in your Payload config: that is where the collections are found. Back up your database first, the deletion cannot be undone.
+Run it while `maintenancePlugin()` is still in your Payload config: that is where the collections are found. Back up your database first, the deletion cannot be undone. **On SQLite, read "Removing the plugin and its tables" below before you start.**
 
 **Read this before removing the plugin by hand.** Deleting the dependency and the `maintenancePlugin()` call leaves `maintenance-analytics` in your database — IP addresses, user agents and referers — and at the same time removes the interface able to read or erase them. That is what this script exists to prevent.
 
 What it does:
 
-1. Reports every source file referencing the package. It does **not** rewrite them: `maintenancePlugin()` sits inside your `plugins` array with your own options around it, and a regex edit there is how a `payload.config.ts` gets silently corrupted. Remove the call yourself, after the script.
-2. Deletes the documents of the four collections through the **Payload Local API** (`payload run`), so it works through your database adapter. A destructive step only runs when the plugin is actually detected here — a source reference or the dependency in `package.json` — or with `--force-data`.
+1. Reports every source file referencing the package. It does **not** rewrite them: `maintenancePlugin()` sits inside your `plugins` array with your own options around it, and a regex edit there is how a `payload.config.ts` gets silently corrupted.
+2. Deletes the documents of the four collections through the **Payload Local API** (`payload run`). A destructive step only runs when the plugin is actually detected here — a source reference or the dependency in `package.json` — or with `--force-data`.
 3. Removes the package and regenerates the import map.
 
-It stops with a non-zero exit code, and **keeps the package installed**, when the purge fails, when none of the collections is in your config, or when `--slugs` names a collection that does not exist. An unknown option stops it before anything happens.
+It stops with a non-zero exit code, and **keeps the package installed**, when the purge fails, when none of the collections is in your config, when `--slugs` names a collection that does not exist, or when your SQLite database is still linked to the plugin (see below). An unknown option stops it before anything happens.
 
 `--slugs` **replaces** the default list: name every collection you want emptied. Without it, a default collection that is not in your config (feature disabled, or renamed) is reported and skipped.
 
@@ -522,24 +523,38 @@ pnpm payload run node_modules/@consilioweb/payload-maintenance/scripts/purge-dat
 pnpm payload run node_modules/@consilioweb/payload-maintenance/scripts/purge-data.mjs --confirm
 ```
 
-What it deliberately does **not** do: drop tables. Payload owns the schema, and a plugin dropping tables from under it is how a database drifts from the migration ledger. The script prints the statements for your adapter; run one, then `payload migrate:create` so your migrations match the new config.
+### Removing the plugin and its tables
+
+Payload links every collection to its document locks (`payload_locked_documents_rels`). On SQLite, removing a plugin while those links exist fails half-way (`no such table`) and leaves your own documents impossible to update or delete. So the removal takes two schema changes:
+
+1. **Unlink.** Keep the plugin, add `lockDocuments: false`, and apply the schema.
+
+   ```ts
+   maintenancePlugin({ lockDocuments: false /* …your options */ })
+   ```
+
+2. **Run the uninstaller** (`npx maintenance-uninstall`): it purges the documents and removes the package.
+3. **Remove** `maintenancePlugin()` and its import from your config, and apply the schema again. Payload drops the tables.
+
+"Apply the schema" means, depending on how your project works:
+
+- with migrations: `payload migrate:create`, then `payload migrate`;
+- with schema push (development): restart the dev server, and accept the data-loss question if it asks. On SQLite, the first start after step 1 can stop with `index payload_locked_documents_rels_… already exists`: the change is applied, start it once more.
+
+Back up your database first. Do not drop the tables by hand.
+
+The tables of the plugin, with the default slugs: `maintenance_subscribers`, `maintenance_history`, `maintenance_analytics`, `maintenance_webhook_logs`, `maintenance`, and the lists of the global, `maintenance_messages`, `maintenance_social_links` and `maintenance_webhooks` (your webhook URLs).
+
+If you remove the code but keep the tables (no schema change at all), your application keeps working. To erase the settings left in them, on SQLite or PostgreSQL:
 
 ```sql
--- SQLite / PostgreSQL, default slugs
-DROP TABLE IF EXISTS maintenance_subscribers;
-DROP TABLE IF EXISTS maintenance_history;
-DROP TABLE IF EXISTS maintenance_analytics;
-DROP TABLE IF EXISTS maintenance_webhook_logs;
-DROP TABLE IF EXISTS maintenance;   -- the global
+DELETE FROM maintenance_webhooks;
+DELETE FROM maintenance_social_links;
+DELETE FROM maintenance_messages;
+DELETE FROM maintenance;
 ```
 
-```js
-// MongoDB
-db.maintenance_subscribers.drop(); db.maintenance_history.drop();
-db.maintenance_analytics.drop(); db.maintenance_webhook_logs.drop(); db.maintenance.drop();
-```
-
-The `<slug>_id` columns Payload adds to `payload_locked_documents_rels` for each collection stay behind. Payload ignores them, and SQLite cannot drop a column anyway.
+On MongoDB: `db.globals.deleteOne({ globalType: 'maintenance' })`.
 
 ## Requirements
 

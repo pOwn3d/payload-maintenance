@@ -194,6 +194,13 @@ export interface MaintenancePluginConfig {
    *  maintenance window is over and the list has served its purpose. */
   subscribersRetentionDays?: number
 
+  /** Set to `false` before removing the plugin: Payload then stops linking its
+   *  collections to the document locks (`payload_locked_documents_rels`).
+   *  Apply the schema (migration or dev push) before taking the plugin out —
+   *  on SQLite, removing it while the links exist breaks the database.
+   *  (default: true, Payload's own default) */
+  lockDocuments?: boolean
+
   /** Slug for the webhook logs collection (default: 'maintenance-webhook-logs') */
   webhookLogsSlug?: string
 

@@ -152,6 +152,7 @@ export const maintenancePlugin =
 
     // 3. Add collections
     config.collections = config.collections || []
+    const hostCollectionCount = config.collections.length
 
     if (enableSubscribers) {
       config.collections = [
@@ -179,6 +180,13 @@ export const maintenancePlugin =
       ...config.collections,
       createWebhookLogsCollection(webhookLogsSlug, adminOptions),
     ]
+
+    // Preparation step of an uninstall, see `lockDocuments` in types.ts.
+    if (pluginConfig.lockDocuments === false) {
+      config.collections = config.collections.map((collection, index) =>
+        index < hostCollectionCount ? collection : { ...collection, lockDocuments: false },
+      )
+    }
 
     // 4. Add API endpoints
     config.endpoints = [

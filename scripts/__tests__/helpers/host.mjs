@@ -6,7 +6,7 @@
  * It lives under `node_modules/.cache` so that `payload` resolves from the
  * repository's own dependencies, with no install and no network.
  */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -142,8 +142,46 @@ process.exit(0)
     return JSON.parse(fs.readFileSync(path.join(dir, 'probe.json'), 'utf-8'))
   }
 
+  /**
+   * Boots Payload in dev mode, which pushes the schema, and accepts the data-loss
+   * question the way the operator would.
+   */
+  const pushSchema = () => {
+    write(
+      dir,
+      'push.mjs',
+      `
+import { getPayload } from 'payload'
+const config = (await import('${path.join(dir, 'src/payload.config.ts')}')).default
+const payload = await getPayload({ config: await config })
+await payload.destroy?.()
+process.exit(0)
+`,
+    )
+    return new Promise((resolve) => {
+      const child = spawn(process.execPath, [PAYLOAD_BIN, 'run', 'push.mjs'], { cwd: dir, env })
+      let output = ''
+      let answered = false
+      const read = (chunk) => {
+        output += chunk
+        if (!answered && output.includes('Accept warnings')) {
+          answered = true
+          child.stdin.write('y')
+        }
+      }
+      child.stdout.on('data', read)
+      child.stderr.on('data', read)
+      const timer = setTimeout(() => child.kill(), 90_000)
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        resolve({ code, output })
+      })
+    })
+  }
+
   return {
     dir,
+    pushSchema,
     env,
     payload,
     evaluate,
@@ -157,6 +195,44 @@ process.exit(0)
       const log = path.join(dir, 'npm.log')
       return fs.existsSync(log) ? fs.readFileSync(log, 'utf-8').trim().split('\n') : []
     },
+    /** What the host does every day, and what a dangling foreign key breaks. */
+    editHostDocuments: () =>
+      evaluate(`
+const post = await payload.create({ collection: 'posts', data: { title: 'a' } })
+await payload.update({ collection: 'posts', id: post.id, data: { title: 'b' } })
+await payload.delete({ collection: 'posts', id: post.id })
+result = 'ok'
+`),
+    /** Runs raw statements; returns the error of each one that failed. */
+    sql: (statements) =>
+      evaluate(`
+result = []
+for (const statement of ${JSON.stringify(statements)}) {
+  try {
+    await payload.db.client.execute(statement)
+  } catch (error) {
+    result.push(statement + ' -> ' + error.message)
+  }
+}
+`),
+    tables: () =>
+      evaluate(`
+const rows = await payload.db.client.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+result = rows.rows.map((row) => row.name).sort()
+`),
+    /** A saved global: one message, one social link, one webhook. */
+    saveGlobal: () =>
+      evaluate(`
+await payload.updateGlobal({
+  slug: 'maintenance',
+  data: {
+    messages: [{ language: 'en', title: 'Back soon', description: 'Working on it' }],
+    socialLinks: [{ platform: 'linkedin', url: 'https://example.test/page' }],
+    webhooks: [{ type: 'custom', url: 'https://example.test/hook' }],
+  },
+  overrideAccess: true,
+})
+`),
     /** Three rows in each of the given collections. */
     seed: (slugs) =>
       evaluate(`

@@ -15,14 +15,16 @@
  *  - `--keep-data` skips the data step entirely;
  *  - `--dry-run` counts without deleting;
  *  - an unknown option stops the run before anything happens;
- *  - the package is removed only if the purge succeeded: otherwise the exit
- *    code is not zero and the tool stays installed;
+ *  - the package is removed only if the purge succeeded and removing it is
+ *    safe: otherwise the exit code is not zero and the tool stays installed;
  *  - the data step goes through the PAYLOAD LOCAL API (scripts/purge-data.mjs,
  *    run by `payload run`), not a `sqlite3` shell: it works on all three
  *    adapters and honours custom slugs, which a hardcoded binary does not.
  *
- * It never drops a table. Payload owns the schema; the statements are printed
- * for the operator to run, per adapter.
+ * It never drops a table. Payload owns the schema: the operator removes the
+ * plugin from the config and lets Payload apply the change. On SQLite that
+ * breaks the database unless `lockDocuments: false` was applied first, so the
+ * package is kept as long as the database still has those links.
  *
  * Usage: npx maintenance-uninstall [--keep-data] [--dry-run] [--force-data]
  *                                  [--slugs a,b,c]
@@ -35,7 +37,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { execSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { parseOptions } from './options.mjs'
+import { EXIT_STILL_LINKED, parseOptions, tableName } from './options.mjs'
 
 /**
  * Read our own name instead of hardcoding it: a literal that drifts from
@@ -85,9 +87,9 @@ function run(cmd, cwd) {
   console.log(`  ${C.dim}$ ${cmd}${C.reset}`)
   try {
     execSync(cmd, { cwd, stdio: 'inherit' })
-    return true
-  } catch {
-    return false
+    return 0
+  } catch (error) {
+    return error.status ?? 1
   }
 }
 
@@ -140,14 +142,24 @@ export function shouldTouchData({ keepData, forceData, referencingFiles, declare
   return { proceed: false, reason: 'not-detected' }
 }
 
-export function dropStatements(slugs, globalSlug = GLOBAL_SLUG) {
-  const table = (slug) => slug.replace(/-/g, '_')
-  const tables = [...slugs.map(table), table(globalSlug)]
-  return {
-    sqlite: tables.map((t) => `DROP TABLE IF EXISTS ${t};`).join(' '),
-    postgres: `DROP TABLE IF EXISTS ${tables.join(', ')} CASCADE;`,
-    mongo: tables.map((t) => `db.${t}.drop()`).join('; '),
-  }
+/** Every table of the plugin on SQL adapters, arrays of the global included. */
+export function pluginTables(slugs, globalSlug = GLOBAL_SLUG) {
+  const global = tableName(globalSlug)
+  return [
+    ...slugs.map(tableName),
+    `${global}_messages`,
+    `${global}_social_links`,
+    `${global}_webhooks`,
+    global,
+  ]
+}
+
+/** Erases the global's content without touching the schema: safe on SQL adapters. */
+export function eraseGlobalStatements(globalSlug = GLOBAL_SLUG) {
+  const global = tableName(globalSlug)
+  return [`${global}_webhooks`, `${global}_social_links`, `${global}_messages`, global].map(
+    (table) => `DELETE FROM ${table};`,
+  )
 }
 
 function main() {
@@ -227,11 +239,17 @@ function main() {
     const slugsFlag = options.slugs ? ` --slugs=${options.slugs.join(',')}` : ''
     // `payload run` is what gives the script the host's config, env and TS
     // pipeline. Without it, importing payload.config.ts from plain node fails.
-    const ok = run(
-      `${runner} run ${script} ${dryRun ? '--dry-run' : '--confirm'}${slugsFlag}`,
+    const status = run(
+      `${runner} run ${script} ${dryRun ? '--dry-run' : '--confirm --for-removal'}${slugsFlag}`,
       projectDir,
     )
-    if (!ok) {
+    if (status === EXIT_STILL_LINKED) {
+      console.log(`  ${C.yellow}The package was NOT removed: follow the three steps above.${C.reset}`)
+      console.log('')
+      process.exitCode = 1
+      return
+    }
+    if (status !== 0) {
       console.log(`  ${C.red}The purge did not complete. The package was NOT removed.${C.reset}`)
       console.log(`  ${C.dim}Fix the cause above and run the uninstaller again, or pass`)
       console.log(`  --keep-data to remove the package and leave the data in place.${C.reset}`)
@@ -247,7 +265,7 @@ function main() {
   if (dryRun) {
     console.log(`  ${C.dim}skipped (--dry-run)${C.reset}`)
   } else {
-    if (!run(`${pm === 'npm' ? 'npm uninstall' : `${pm} remove`} ${PACKAGE_NAME}`, projectDir)) {
+    if (run(`${pm === 'npm' ? 'npm uninstall' : `${pm} remove`} ${PACKAGE_NAME}`, projectDir) !== 0) {
       console.log(`  ${C.red}The package could not be removed.${C.reset}`)
       process.exitCode = 1
       return
@@ -260,7 +278,7 @@ function main() {
   if (dryRun) {
     console.log(`  ${C.dim}skipped (--dry-run)${C.reset}`)
   } else {
-    if (!run(`${pm === 'npm' ? 'npx payload' : `${pm} payload`} generate:importmap`, projectDir)) {
+    if (run(`${pm === 'npm' ? 'npx payload' : `${pm} payload`} generate:importmap`, projectDir) !== 0) {
       console.log(`  ${C.yellow}Remove the maintenancePlugin() call and its import from your`)
       console.log(`  config, then run payload generate:importmap.${C.reset}`)
     }
@@ -268,20 +286,24 @@ function main() {
   console.log('')
 
   // ── What is left, and how to finish ───────────────────────────────
-  const drops = dropStatements(slugs)
   console.log(`  ${C.green}${dryRun ? 'Dry run finished: nothing was changed.' : 'Done.'}${C.reset}`)
   console.log('')
-  console.log('  The tables themselves are still there: Payload owns the schema, and a')
-  console.log('  plugin dropping tables from under it is how a database drifts away from')
-  console.log('  the migration ledger. Finish with ONE of these, then run')
-  console.log(`  ${C.dim}payload migrate:create${C.reset} so your migrations match the new config:`)
+  console.log('  The tables of the plugin are still in your database:')
+  console.log(`  ${C.dim}${pluginTables(slugs).join(', ')}${C.reset}`)
   console.log('')
-  console.log(`  ${C.dim}SQLite     ${drops.sqlite}${C.reset}`)
-  console.log(`  ${C.dim}PostgreSQL ${drops.postgres}${C.reset}`)
-  console.log(`  ${C.dim}MongoDB    ${drops.mongo}${C.reset}`)
+  console.log('  Never drop them by hand: on SQLite, editing or deleting your own')
+  console.log('  documents would then fail. Let Payload do it, in this order:')
+  console.log('    1. before removing the package: add lockDocuments: false to')
+  console.log('       maintenancePlugin() and apply the schema')
+  console.log('    2. remove maintenancePlugin() and its import, apply the schema again')
+  console.log(`  ${C.dim}"Apply the schema": payload migrate:create then payload migrate, or`)
+  console.log('  restart the dev server and accept the data-loss question (schema push).')
+  console.log('  SQLite push may stop once on "index ... already exists": start it again.' + C.reset)
   console.log('')
-  console.log(`  ${C.dim}The <slug>_id columns Payload adds to payload_locked_documents_rels`)
-  console.log(`  for each collection stay behind; Payload ignores them.${C.reset}`)
+  console.log('  If you keep the tables, this erases the settings, webhook URLs included')
+  console.log('  (SQLite and PostgreSQL):')
+  for (const statement of eraseGlobalStatements()) console.log(`  ${C.dim}${statement}${C.reset}`)
+  console.log(`  ${C.dim}MongoDB: db.globals.deleteOne({ globalType: 'maintenance' })${C.reset}`)
   console.log('')
 }
 
