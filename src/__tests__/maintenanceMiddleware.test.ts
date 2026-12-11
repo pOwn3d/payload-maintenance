@@ -28,6 +28,10 @@ interface FetchScript {
   page?: () => Response
 }
 
+/** What the page endpoint answers: HTML, with a 503. */
+const htmlPage = (body: string) =>
+  new Response(body, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } })
+
 function installFetch(script: FetchScript = {}) {
   const calls: string[] = []
   const fetchMock = vi.fn(async (input: unknown, init?: unknown) => {
@@ -40,7 +44,7 @@ function installFetch(script: FetchScript = {}) {
       return script.me ? script.me(url, init as RequestInit) : Response.json({ user: null })
     }
     if (url.includes('/maintenance/page')) {
-      return script.page ? script.page() : new Response('<h1>Site en maintenance</h1>')
+      return script.page ? script.page() : htmlPage('<h1>Site en maintenance</h1>')
     }
     throw new Error(`unexpected fetch: ${url}`)
   })
@@ -138,7 +142,7 @@ describe('middleware — service de la page de maintenance', () => {
   })
 
   it('sert la page en 503 non indexable quand la maintenance est active', async () => {
-    installFetch({ status: maintenanceOn(), page: () => new Response('<h1>Bientôt de retour</h1>') })
+    installFetch({ status: maintenanceOn(), page: () => htmlPage('<h1>Bientôt de retour</h1>') })
     const middleware = await makeMiddleware()
 
     const res = await middleware(request('/blog'))
@@ -169,18 +173,121 @@ describe('middleware — service de la page de maintenance', () => {
     expect((await withoutEnd(request('/blog')))?.headers.get('Retry-After')).toBe('3600')
   })
 
-  it('se rabat sur /maintenance quand la page ne peut pas être récupérée', async () => {
-    installFetch({
-      status: maintenanceOn(),
-      page: () => {
-        throw new Error('page endpoint down')
-      },
+  it.each([
+    ['un réseau en panne', () => { throw new Error('page endpoint down') }],
+    ['un 404 JSON', () => Response.json({ message: 'Route not found' }, { status: 404 })],
+    ['un 429 JSON', () => Response.json({ error: 'Too many requests' }, { status: 429 })],
+    ['une page d erreur HTML en 500', () => new Response('<h1>Internal error</h1>', { status: 500, headers: { 'Content-Type': 'text/html' } })],
+    ['un 200 qui n est pas du HTML', () => Response.json({ hello: 'world' })],
+  ])('sert un HTML de secours en 503 sur %s', async (_label, page) => {
+    installFetch({ status: maintenanceOn(), page })
+    const middleware = await makeMiddleware()
+
+    const res = await middleware(request('/blog'))
+    expect(res?.status).toBe(503)
+    expect(res?.headers.get('x-middleware-rewrite')).toBeNull()
+    expect(res?.headers.get('Content-Type')).toContain('text/html')
+    expect(res?.headers.get('Retry-After')).toBe('3600')
+    const body = await res!.text()
+    expect(body).toContain('<!DOCTYPE html>')
+    expect(body).toContain('Site under maintenance')
+    expect(body).not.toMatch(/Route not found|Too many requests|Internal error|hello/)
+  })
+
+  const pageCalls = (calls: string[]) => calls.filter((url) => url.includes('/maintenance/page')).length
+
+  it.each([
+    ['la page', () => htmlPage('<h1>ok</h1>')],
+    ['le secours', () => Response.json({ message: 'nope' }, { status: 404 })],
+  ])('garde %s en mémoire le temps de cacheDuration', async (_label, page) => {
+    vi.useFakeTimers()
+    try {
+      const { calls } = installFetch({ status: maintenanceOn(), page })
+      const middleware = await makeMiddleware({ cacheDuration: 10 })
+
+      await Promise.all([middleware(request('/a')), middleware(request('/b'))])
+      await middleware(request('/c'))
+      expect(pageCalls(calls)).toBe(1)
+
+      vi.advanceTimersByTime(10_001)
+      expect((await middleware(request('/d')))?.status).toBe(503)
+      expect(pageCalls(calls)).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('n attend pas indéfiniment une page qui ne répond jamais', async () => {
+    const giveUp = new AbortController()
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(giveUp.signal)
+    vi.stubGlobal('fetch', async (input: unknown, init?: RequestInit) => {
+      if (String(input).includes('/maintenance/status')) return Response.json({ enabled: true })
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        queueMicrotask(() => giveUp.abort())
+      })
     })
     const middleware = await makeMiddleware()
 
-    const rewrite = (await middleware(request('/blog')))?.headers.get('x-middleware-rewrite')
-    expect(rewrite).toContain('/maintenance')
-    expect(rewrite).toContain('from=%2Fblog')
+    const res = await middleware(request('/blog'))
+    await expect(res!.text()).resolves.toContain('Site under maintenance')
+  }, 2_000)
+})
+
+describe('middleware — ce qu un moteur de recherche doit continuer à lire', () => {
+  it('laisse passer robots.txt et les sitemaps pendant la maintenance', async () => {
+    installFetch({ status: maintenanceOn() })
+    const middleware = await makeMiddleware()
+
+    for (const path of [
+      '/robots.txt',
+      '/sitemap.xml',
+      '/sitemap-0.xml',
+      '/pages-sitemap.xml',
+      '/sitemap/1.xml',
+      '/blog/sitemap.xml',
+    ]) {
+      expect(await middleware(request(path)), path).toBeNull()
+    }
+  })
+
+  it('ne laisse pas passer ce qui y ressemble seulement', async () => {
+    installFetch({ status: maintenanceOn() })
+    const middleware = await makeMiddleware()
+
+    for (const path of ['/blog/robots.txt', '/sitemap', '/sitemap.xml/page', '/flux.xml']) {
+      expect((await middleware(request(path)))?.status, path).toBe(503)
+    }
+  })
+})
+
+describe('middleware — fichiers statiques et favicons', () => {
+  it('ne prend pas une route pour un fichier statique', async () => {
+    installFetch({ status: maintenanceOn() })
+    const middleware = await makeMiddleware()
+
+    for (const path of ['/pricing.js', '/favicon-x', '/faviconerie', '/favicon/offres']) {
+      expect((await middleware(request(path)))?.status, path).toBe(503)
+    }
+  })
+
+  it('laisse passer les fichiers de favicon', async () => {
+    installFetch({ status: maintenanceOn() })
+    const middleware = await makeMiddleware()
+
+    for (const path of ['/favicon.ico', '/favicon-32x32.png', '/favicon/site.webmanifest']) {
+      expect(await middleware(request(path)), path).toBeNull()
+    }
+  })
+})
+
+describe('middleware — la route /maintenance du site', () => {
+  it('atteint la page du site quand la maintenance est coupée', async () => {
+    installFetch({ status: () => Response.json({ enabled: false }) })
+    const middleware = await makeMiddleware()
+
+    expect(await middleware(request('/maintenance'))).toBeNull()
+    expect(await middleware(request('/maintenance?preview=true'))).toBeNull()
   })
 })
 

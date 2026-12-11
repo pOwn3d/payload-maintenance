@@ -39,6 +39,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- With maintenance off, the `/maintenance` route of the site is no longer taken over by the plugin.
+- `/robots.txt` and XML sitemaps answer normally during maintenance.
+- A failing page endpoint (404, 429, 500, JSON) was displayed to visitors as the maintenance page;
+  they now get a built-in page, with `503`. The page is read once per `cacheDuration`.
+- Routes ending in `.js` or starting with `/favicon` escaped maintenance. **Check after upgrading:**
+  a script of your own in `public/` is now blocked too; list it in `excludedPaths` to keep it open.
+- The README says what to set when `routes.admin` is renamed.
 - **A signed-in administrator got the maintenance page on hosts that set `serverURL` or `csrf`.**
 - Concurrent requests share one status call, and that call is no longer subject to the public rate
   limit (when `PAYLOAD_SECRET` is the secret of your config).

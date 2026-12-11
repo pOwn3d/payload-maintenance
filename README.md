@@ -260,6 +260,24 @@ Everything passed to `createMaintenanceMiddleware()`.
 | `bypassCookieMaxAge` | `number` | `86400` | Lifetime of the bypass cookie, in seconds. The cookie carries a signed, expiring proof — never a boolean |
 | `failClosed` | `boolean` | `false` | Serve the maintenance page while the status has never been read, see below |
 
+### Paths left open
+
+Whatever the options say, these are never blocked: `/_next`, static files (`.ico .png .jpg .jpeg .gif .svg .webp .css .woff .woff2 .ttf .eot .mp4 .webm .webmanifest`), `/robots.txt` and XML sitemaps (`sitemap*.xml`, `*-sitemap.xml`, `sitemap/<name>.xml`), so crawlers keep reading them during maintenance.
+
+Scripts of your own in `public/` (`/sw.js`, a widget…) are blocked like any page. To keep one open, list it in `excludedPaths`.
+
+`/maintenance` shows the maintenance page only while maintenance is on. When it is off, the path belongs to your site. To look at the page while the site is open, use the preview on `/admin/maintenance`.
+
+If the page endpoint fails or answers something else than HTML, the middleware serves a short built-in page, still with `503`.
+
+**If your Payload config changes `routes.admin`**, the middleware does not know it: without this, the login page of your admin answers `503`. Give it the same path. The list replaces the default one, so keep `/api`:
+
+```ts
+createMaintenanceMiddleware({ excludedPaths: ['/backoffice', '/api'] }) // routes: { admin: '/backoffice' }
+```
+
+Set the plugin option `excludedPaths` to the same list.
+
 ### When the status cannot be read
 
 The middleware asks `GET /status` at most once per `cacheDuration`; requests arriving while that call is pending wait for it. When it fails (database down, error, no answer within 30 seconds):

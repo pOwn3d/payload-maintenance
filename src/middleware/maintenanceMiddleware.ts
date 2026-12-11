@@ -389,6 +389,79 @@ function recordFailure(key: string, windowMs: number): void {
   entry.count++
 }
 
+/** A page endpoint that never answers must not hold visitors for long. */
+const PAGE_TIMEOUT_MS = 10_000
+
+/** Served when the page endpoint answers anything else than an HTML page. */
+const FALLBACK_PAGE = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Site under maintenance</title>
+<style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:1rem;text-align:center;font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc}</style>
+</head>
+<body>
+<h1>Site under maintenance</h1>
+<p>We will be back soon.</p>
+<p lang="fr">Site en maintenance, nous revenons bientôt.</p>
+</body>
+</html>`
+
+/** The page endpoint answers 503 itself; any custom one may answer 200. */
+async function readMaintenancePage(pageUrl: string): Promise<string> {
+  try {
+    const res = await fetch(pageUrl, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(PAGE_TIMEOUT_MS),
+    } as RequestInit)
+    const isPage =
+      (res.status === 200 || res.status === 503) &&
+      Boolean(res.headers.get('content-type')?.includes('text/html'))
+    if (!isPage) {
+      throw new Error(`HTTP ${res.status} ${res.headers.get('content-type') ?? ''}`.trim())
+    }
+    return await res.text()
+  } catch (error) {
+    console.warn(`[maintenance] Page endpoint failed, serving the fallback page: ${error}`)
+    return FALLBACK_PAGE
+  }
+}
+
+/**
+ * The page is the same for every visitor, so it is read once per `cacheDuration`
+ * (a failure included), and concurrent requests share that read.
+ */
+function createPageReader(cacheDuration: number) {
+  let cached: { html: string; timestamp: number } | null = null
+  let pending: Promise<string> | null = null
+
+  return (pageUrl: string): Promise<string> => {
+    if (cached && Date.now() - cached.timestamp < cacheDuration * 1000) {
+      return Promise.resolve(cached.html)
+    }
+    pending ??= readMaintenancePage(pageUrl)
+      .then((html) => {
+        cached = { html, timestamp: Date.now() }
+        return html
+      })
+      .finally(() => {
+        pending = null
+      })
+    return pending
+  }
+}
+
+/** Crawlers must keep reading these: a 503 on robots.txt suspends the crawl. */
+const CRAWLER_FILES = /^\/robots\.txt$|\/[^/]*sitemap[^/]*\.xml$|\/sitemap\/[^/]+\.xml$/
+
+/**
+ * `.js` is left out: Next serves its scripts under `/_next`, and a dynamic route
+ * would otherwise render a page for any path ending in `.js`.
+ */
+const STATIC_FILES = /\.(ico|png|jpg|jpeg|gif|svg|webp|css|woff|woff2|ttf|eot|mp4|webm|webmanifest)$/
+
 /**
  * Creates a Next.js middleware handler for maintenance mode.
  *
@@ -439,6 +512,8 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
     )
   }
 
+  const readPage = createPageReader(cacheDuration)
+
   return async (request: NextRequest): Promise<NextResponse | null> => {
     const { pathname } = request.nextUrl
 
@@ -449,12 +524,8 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
       return null
     }
 
-    // Never block static assets
-    if (
-      pathname.startsWith('/_next') ||
-      pathname.startsWith('/favicon') ||
-      pathname.match(/\.(ico|png|jpg|jpeg|gif|svg|webp|css|js|woff|woff2|ttf|eot|mp4|webm)$/)
-    ) {
+    // Never block static assets nor what crawlers read
+    if (pathname.startsWith('/_next') || STATIC_FILES.test(pathname) || CRAWLER_FILES.test(pathname)) {
       return null
     }
 
@@ -462,13 +533,6 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
     // status call would make it wait for its own answer.
     if (pathname === maintenancePagePath || pathname === statusEndpoint) {
       return null
-    }
-
-    // Rewrite /maintenance to the API endpoint (so preview iframe and direct access work)
-    if (pathname === '/maintenance') {
-      const url = new URL(maintenancePagePath, request.nextUrl.origin)
-      url.search = request.nextUrl.search // forward ?preview=true etc.
-      return NextResponse.rewrite(url)
     }
 
     const origin = config.apiUrl || request.nextUrl.origin
@@ -479,7 +543,15 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
       failClosed,
     )
 
+    // With maintenance off, `/maintenance` belongs to the site like any route.
     if (!status.enabled) return null
+
+    // Rewrite /maintenance to the API endpoint, so direct access shows the page
+    if (pathname === '/maintenance') {
+      const url = new URL(maintenancePagePath, request.nextUrl.origin)
+      url.search = request.nextUrl.search // forward ?preview=true etc.
+      return NextResponse.rewrite(url)
+    }
 
     // One resolution of the caller's address for the whole request: the auth
     // throttle, the `?bypass=` throttle and the allow-list must not disagree on
@@ -567,37 +639,26 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
     }
 
     // Fetch the standalone HTML maintenance page from the endpoint
-    try {
-      const pageUrl = `${origin}${maintenancePagePath}`
-      const pageRes = await fetch(pageUrl, { cache: 'no-store' } as RequestInit)
-      const html = await pageRes.text()
+    const html = await readPage(`${origin}${maintenancePagePath}`)
 
-      const response = new NextResponse(html, {
-        status: return503 ? 503 : 200,
-        headers: {
-          'Content-Type': 'text/html; charset=utf-8',
-          'Cache-Control': 'no-store, no-cache, must-revalidate',
-          'X-Robots-Tag': 'noindex',
-        },
-      })
+    const response = new NextResponse(html, {
+      status: return503 ? 503 : 200,
+      headers: {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'X-Robots-Tag': 'noindex',
+      },
+    })
 
-      // SEO: Retry-After header
-      if (status.estimatedEnd) {
-        const end = new Date(status.estimatedEnd)
-        const seconds = Math.max(0, Math.floor((end.getTime() - Date.now()) / 1000))
-        response.headers.set('Retry-After', String(seconds))
-      } else {
-        response.headers.set('Retry-After', '3600')
-      }
-
-      return response
-    } catch {
-      // Fallback: rewrite to /maintenance if the page endpoint fails
-      const maintenanceUrl = new URL('/maintenance', request.nextUrl.origin)
-      maintenanceUrl.searchParams.set('from', pathname)
-      return NextResponse.rewrite(maintenanceUrl, {
-        status: return503 ? 503 : undefined,
-      })
+    // SEO: Retry-After header
+    if (status.estimatedEnd) {
+      const end = new Date(status.estimatedEnd)
+      const seconds = Math.max(0, Math.floor((end.getTime() - Date.now()) / 1000))
+      response.headers.set('Retry-After', String(seconds))
+    } else {
+      response.headers.set('Retry-After', '3600')
     }
+
+    return response
   }
 }
