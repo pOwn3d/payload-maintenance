@@ -1,7 +1,7 @@
 import type { PayloadHandler } from 'payload'
 import crypto from 'crypto'
 import { rateLimit, rateLimitResponse } from '../utils/rateLimiter.js'
-import { getEffectiveEnabled, checkScheduleState } from '../utils/schedule.js'
+import { getEffectiveEnabled, checkScheduleState, disarmSchedule } from '../utils/schedule.js'
 import { isMaintenanceAdmin, unauthorizedResponse, type AdminAccessOptions } from '../utils/access.js'
 import { resolveClientIP } from '../utils/clientIp.js'
 import { anonymizeIp, type AnalyticsIpMode } from '../utils/anonymizeIp.js'
@@ -206,14 +206,18 @@ export function createToggleHandler(
         overrideAccess: true,
       })
 
-      const newState = !current.enabled
+      // The button shows what visitors get, schedule included: flip that, not
+      // the stored value, which lags behind the window when no cron runs.
+      const schedule = current as unknown as Parameters<typeof getEffectiveEnabled>[0]
+      const newState = !getEffectiveEnabled(schedule)
 
       await req.payload.updateGlobal({
         slug: globalSlug,
-        data: { enabled: newState },
+        data: { enabled: newState, ...disarmSchedule({ ...schedule, enabled: newState }) },
         overrideAccess: true,
         // Carries the user to the history hook.
         req,
+        context: { maintenanceToggle: true },
       })
 
       return Response.json({
@@ -630,6 +634,7 @@ export function createScheduleCheckHandler(
           data: { enabled: newState },
           overrideAccess: true,
           req,
+          context: { maintenanceBySchedule: true },
         })
       }
 

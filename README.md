@@ -23,6 +23,7 @@ Since 0.6.0 the plugin is admin-only and fails closed: the configuration global 
 - [Middleware Options](#middleware-options)
 - [Templates](#templates)
 - [Presets](#presets)
+- [Scheduled maintenance](#scheduled-maintenance)
 - [API Endpoints](#api-endpoints)
 - [Collections](#collections)
 - [Bypass Maintenance](#bypass-maintenance)
@@ -41,7 +42,7 @@ Since 0.6.0 the plugin is admin-only and fails closed: the configuration global 
 - **12 page templates** — from `minimal` to canvas-based `particles`, plus a `custom` HTML template with `{{variables}}`.
 - **12 one-click presets** — template + colors + fonts + messages, applied from the admin dashboard.
 - **Multi-language page** — per-language title, description and CTA configured in the admin, with browser-language auto-detection and a switcher. The page chrome (countdown labels, contact and newsletter strings) ships in 10 languages: `fr`, `en`, `de`, `es`, `it`, `pt`, `nl`, `ja`, `ar`, `zh`.
-- **Scheduled maintenance** — start/end dates with auto-enable and auto-disable, driven by `POST /api/maintenance/schedule-check` (wire it to a cron) and re-checked by the middleware.
+- **Scheduled maintenance** — start/end dates with auto-enable and auto-disable, applied to the public status as time passes and saved by `POST /api/maintenance/schedule-check` ([wire it to a cron](#scheduled-maintenance)). A switch made by hand outranks the window.
 - **Audit history** — every activation and deactivation is logged with who triggered it and how long the site was down, plus every webhook that exhausted its retries.
 - **Webhooks** — Slack, Discord or custom JSON, fired on every toggle, with exponential backoff (3 attempts: 1s, 2s, 4s) and a log collection.
 - **Newsletter with GDPR consent** — signup form on the page, `consent: true` required, `consentAt` / `consentSource` stored, unique unsubscribe token, duplicate prevention, admin CSV export.
@@ -280,6 +281,35 @@ Template + colors + font + messages, applied in one click from the admin dashboa
 | `mesh-modern` | mesh | Indigo/rose modern blobs (Geist) |
 | `particles-cosmic` | particles | Deep space constellation (Inter) |
 
+## Scheduled maintenance
+
+Set the dates in the **Scheduling** tab and tick auto-enable, auto-disable or both. `GET /status`, and therefore the site, follows the window on its own. Dates are exact instants entered in your browser's local time; the `timezone` field is informative and does not move them.
+
+### The switch outranks the window
+
+If you switch maintenance by hand against a window, the automation that would undo your choice is unticked:
+
+| You switch | When | What is unticked |
+|------------|------|------------------|
+| off | during the window | auto-enable |
+| on | after the end | auto-disable |
+
+A window that has not started, or that you do not contradict, stays armed. Tick the box again when you plan the next window. When no cron runs, use the switch (dashboard or `/admin/maintenance`) to reopen the site during a window: the checkbox in the settings form still shows the stored value.
+
+### Cron
+
+Without a cron, a window opens and closes the site but **leaves no history entry and fires no webhook**. Have a scheduler call `POST /api/maintenance/schedule-check`, authenticated with an [API key](https://payloadcms.com/docs/authentication/api-keys):
+
+1. Enable keys on your admin collection: `auth: { useAPIKey: true }`. This adds columns to that collection: create and run a migration if your project uses them.
+2. Create a user for the scheduler that the maintenance [admin check](#api-endpoints) accepts (`access.admin`, or your `adminAccess`), tick **Enable API Key** and keep the key in your secret manager.
+3. Put the header in a file only the cron user can read, for example `/etc/maintenance-cron.header`, containing `Authorization: users API-Key <key>` (`users` is the collection slug), then:
+
+```cron
+* * * * * curl -fsS -X POST -H @/etc/maintenance-cron.header https://example.com/api/maintenance/schedule-check
+```
+
+That account holds every right the admin check grants, so give it a key nothing else uses.
+
 ## API Endpoints
 
 Paths are relative to `endpointBasePath` (default `/maintenance`) under Payload's `/api`. **Admin** means a user of the admin collection who passes its `access.admin` when it defines one — see `adminCollectionSlug` and `adminAccess`; anything else answers `401`.
@@ -331,7 +361,7 @@ Subscribers, history and analytics are only added when their `enable*` option is
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `action` | select | `activated` / `deactivated` / `webhook-failed`. The schema also accepts `scheduled-start`, `scheduled-end` and `config-updated`, which nothing writes today — a scheduled window flips `enabled`, so it is logged as `activated` / `deactivated` |
+| `action` | select | `activated` / `deactivated` / `webhook-failed`. The schema also accepts `scheduled-start`, `scheduled-end` and `config-updated`, which nothing writes today — a window saved by `schedule-check` flips `enabled`, so it is logged as `activated` / `deactivated` |
 | `triggeredBy` | text | User email, or `system` |
 | `timestamp` | date | When it happened |
 | `duration` | text | How long maintenance lasted (on deactivation) |

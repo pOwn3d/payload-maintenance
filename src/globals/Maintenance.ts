@@ -2,6 +2,7 @@ import type { FieldAccess, GlobalConfig } from 'payload'
 import type { MaintenancePluginConfig } from '../types.js'
 import { isMaintenanceAdmin } from '../utils/access.js'
 import { assertPublicHttpUrl } from '../utils/ssrf.js'
+import { disarmSchedule } from '../utils/schedule.js'
 
 export function createMaintenanceGlobal(
   pluginConfig: MaintenancePluginConfig = {},
@@ -41,10 +42,21 @@ export function createMaintenanceGlobal(
       update: ({ req }) => isMaintenanceAdmin(req, adminOptions),
     },
     hooks: {
+      beforeChange: [
+        // Switching `enabled` in the settings form or through the API is a choice
+        // by hand too. The schedule's own writes are not.
+        ({ data, originalDoc, req }) => {
+          if (req.context.maintenanceBySchedule) return data
+          if (Boolean(data.enabled) === Boolean(originalDoc?.enabled)) return data
+          return { ...data, ...disarmSchedule({ ...originalDoc, ...data }) }
+        },
+      ],
       afterChange: [
         async ({ doc, previousDoc, req }) => {
-          // Log history on toggle
-          if (enableHistory && doc.enabled !== previousDoc?.enabled) {
+          // Log history on toggle. The button also counts when the stored value
+          // does not move: it then ends or overrides a window no cron had saved.
+          const switched = doc.enabled !== previousDoc?.enabled || req.context.maintenanceToggle
+          if (enableHistory && switched) {
             try {
               const action = doc.enabled ? 'activated' : 'deactivated'
               const triggeredBy = req.user?.email || 'system'
@@ -581,7 +593,7 @@ export function createMaintenanceGlobal(
                     {
                       name: 'timezone',
                       type: 'text' as const,
-                      label: { en: 'Timezone', fr: 'Fuseau horaire' },
+                      label: { en: 'Timezone (informative)', fr: 'Fuseau horaire (indicatif)' },
                       validate: (value: string | null | undefined) => {
                         if (!value) return true
                         try {
@@ -594,8 +606,8 @@ export function createMaintenanceGlobal(
                       admin: {
                         placeholder: 'Europe/Paris',
                         description: {
-                          en: 'IANA timezone for scheduled dates (e.g. Europe/Paris, America/New_York). Leave empty for UTC.',
-                          fr: 'Fuseau horaire IANA pour les dates planifiees (ex. Europe/Paris, America/New_York). Laisser vide pour UTC.',
+                          en: 'Does not move the window: scheduled dates are exact instants, entered in your browser\'s local time. Optional IANA name (e.g. Europe/Paris).',
+                          fr: 'Ne decale pas la fenetre : les dates planifiees sont des instants exacts, saisis a l\'heure locale de votre navigateur. Nom IANA facultatif (ex. Europe/Paris).',
                         },
                       },
                     },
@@ -607,14 +619,26 @@ export function createMaintenanceGlobal(
                           type: 'checkbox' as const,
                           label: { en: 'Auto-enable at scheduled start', fr: 'Activer auto au debut planifie' },
                           defaultValue: false,
-                          admin: { width: '50%' },
+                          admin: {
+                            width: '50%',
+                            description: {
+                              en: 'Unticked if maintenance is switched off by hand during the window',
+                              fr: 'Se decoche si la maintenance est coupee a la main pendant la fenetre',
+                            },
+                          },
                         },
                         {
                           name: 'autoDisable',
                           type: 'checkbox' as const,
                           label: { en: 'Auto-disable at scheduled end', fr: 'Desactiver auto a la fin planifiee' },
                           defaultValue: false,
-                          admin: { width: '50%' },
+                          admin: {
+                            width: '50%',
+                            description: {
+                              en: 'Unticked if maintenance is switched on by hand after the end',
+                              fr: 'Se decoche si la maintenance est activee a la main apres la fin',
+                            },
+                          },
                         },
                       ],
                     },

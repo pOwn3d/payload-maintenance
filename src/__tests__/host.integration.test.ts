@@ -1,5 +1,5 @@
 /**
- * Rights, through a real Payload on a throwaway SQLite file and its real HTTP
+ * Rights and scheduled windows, through a real Payload on a throwaway SQLite file and its real HTTP
  * handler. The host has a single `users` collection with a role, and an
  * `access.admin` that accepts administrators only.
  */
@@ -14,7 +14,7 @@ import {
   type Payload,
   type SanitizedConfig,
 } from 'payload'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { maintenancePlugin } from '../plugin.js'
 
 const COLLECTIONS = [
@@ -35,6 +35,8 @@ const ADMIN_ROUTES: Array<[string, string, unknown?]> = [
 ]
 
 const writers: Array<string | undefined> = []
+/** Runs once, between the moment a write is decided and the moment it is saved. */
+let beforeNextWrite: (() => void) | undefined
 let directory: string
 let config: SanitizedConfig
 let payload: Payload
@@ -71,7 +73,7 @@ beforeAll(async () => {
     collections: [
       {
         slug: 'users',
-        auth: true,
+        auth: { useAPIKey: true },
         access: {
           admin: ({ req }) => (req.user as { role?: string } | null)?.role === 'admin',
           create: () => true,
@@ -89,6 +91,14 @@ beforeAll(async () => {
           ...global,
           hooks: {
             ...global.hooks,
+            beforeValidate: [
+              ...(global.hooks?.beforeValidate ?? []),
+              ({ data }) => {
+                beforeNextWrite?.()
+                beforeNextWrite = undefined
+                return data
+              },
+            ],
             afterChange: [
               ...(global.hooks?.afterChange ?? []),
               ({ req }) => {
@@ -178,5 +188,150 @@ describe('an administrator', () => {
     const response = await call('admin', 'POST', '/maintenance/schedule-check')
     expect(((await response.json()) as { changed?: boolean }).changed).toBe(true)
     await vi.waitFor(async () => expect(await lastHistoryAuthor()).toBe('admin@example.test'))
+  })
+})
+
+describe('a scheduled window and the switch', () => {
+  const MINUTE = 60_000
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString()
+  const slug = 'maintenance' as never
+
+  const plan = async (start: number, end: number) => {
+    // Two writes: resetting the switch must not count as a choice against the new window.
+    await payload.updateGlobal({
+      slug,
+      data: { enabled: false, autoEnable: false, autoDisable: false, scheduledStart: null, scheduledEnd: null } as never,
+    })
+    await payload.updateGlobal({
+      slug,
+      data: { autoEnable: true, autoDisable: true, scheduledStart: at(start), scheduledEnd: at(end) } as never,
+    })
+  }
+  const json = async (method: string, route: string, body?: unknown) =>
+    (await (await call('admin', method, route, body)).json()) as Record<string, unknown>
+  const online = async () => !(await json('GET', '/maintenance/status')).enabled
+  const toggle = async () => (await json('POST', '/maintenance/toggle')).enabled
+  const cron = async () => json('POST', '/maintenance/schedule-check')
+  const stored = async () =>
+    (await payload.findGlobal({ slug })) as unknown as Record<string, unknown>
+  const jumpTo = (offset: number) => {
+    const target = Date.now() + offset
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(target)
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('can be overridden by switching maintenance on once the window is over', async () => {
+    await plan(-20 * MINUTE, -10 * MINUTE)
+
+    expect(await toggle()).toBe(true)
+    expect(await online()).toBe(false)
+    expect(await cron()).toMatchObject({ changed: false, enabled: true })
+    expect(await stored()).toMatchObject({ autoDisable: false })
+  })
+
+  it('stays open when switched off during a window the cron had started', async () => {
+    await plan(-MINUTE, 10 * MINUTE)
+    expect(await cron()).toMatchObject({ changed: true, enabled: true })
+
+    expect(await toggle()).toBe(false)
+    expect(await online()).toBe(true)
+    expect(await cron()).toMatchObject({ changed: false, enabled: false })
+    expect(await online()).toBe(true)
+  })
+
+  it('stays open when switched off during a window no cron had seen', async () => {
+    await plan(-MINUTE, 10 * MINUTE)
+    expect(await online()).toBe(false)
+    const entries = async () =>
+      payload.find({ collection: 'maintenance-history' as never, sort: '-createdAt', limit: 1 })
+    const before = (await entries()).totalDocs
+
+    expect(await toggle()).toBe(false)
+    expect(await online()).toBe(true)
+    expect(await cron()).toMatchObject({ changed: false, enabled: false })
+    const history = await entries()
+    expect(history.totalDocs).toBe(before + 1)
+    expect(history.docs[0]).toMatchObject({
+      action: 'deactivated',
+      triggeredBy: 'admin@example.test',
+    })
+  })
+
+  it('stays open when unticked in the settings form during the window', async () => {
+    await plan(-MINUTE, 10 * MINUTE)
+    await cron()
+    const form = await stored()
+
+    expect((await call('admin', 'POST', '/globals/maintenance', { ...form, enabled: false })).status).toBe(200)
+    expect(await online()).toBe(true)
+    expect(await cron()).toMatchObject({ changed: false })
+  })
+
+  it('stays armed when the settings are saved without touching the switch', async () => {
+    await plan(-MINUTE, 10 * MINUTE)
+    const form = await stored()
+
+    await call('admin', 'POST', '/globals/maintenance', { ...form, accentColor: '#112233' })
+
+    expect(await stored()).toMatchObject({ autoEnable: true, autoDisable: true })
+    expect(await online()).toBe(false)
+  })
+
+  it('still starts and ends on its own when nobody touches the switch', async () => {
+    await plan(-MINUTE, 10 * MINUTE)
+    expect(await cron()).toMatchObject({ changed: true, enabled: true })
+
+    jumpTo(11 * MINUTE)
+    expect(await online()).toBe(true)
+    expect(await cron()).toMatchObject({ changed: true, enabled: false })
+    expect(await stored()).toMatchObject({ autoEnable: true, autoDisable: true })
+  })
+
+  it('is not cancelled by switching on and off before it starts', async () => {
+    await plan(5 * MINUTE, 15 * MINUTE)
+    expect(await toggle()).toBe(true)
+    expect(await toggle()).toBe(false)
+
+    jumpTo(6 * MINUTE)
+    expect(await cron()).toMatchObject({ changed: true, enabled: true })
+  })
+
+  it('keeps its end armed when the cron saves just after the end has passed', async () => {
+    await plan(-MINUTE, 10 * MINUTE)
+    beforeNextWrite = () => jumpTo(11 * MINUTE)
+
+    await cron()
+
+    expect(await stored()).toMatchObject({ autoDisable: true })
+    expect(await cron()).toMatchObject({ changed: true, enabled: false })
+  })
+
+  it('can be applied by a scheduler holding the API key of an administrator', async () => {
+    await plan(-MINUTE, 10 * MINUTE)
+    const apiKey = 'throwaway-api-key-0123456789'
+    const { docs } = await payload.find({
+      collection: 'users',
+      where: { email: { equals: 'admin@example.test' } },
+    })
+    await payload.update({
+      collection: 'users',
+      id: docs[0].id,
+      data: { enableAPIKey: true, apiKey } as never,
+    })
+
+    const response = await handleEndpoints({
+      config,
+      request: new Request('http://localhost/api/maintenance/schedule-check', {
+        method: 'POST',
+        headers: { Authorization: `users API-Key ${apiKey}` },
+      }),
+    })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ changed: true, enabled: true })
   })
 })

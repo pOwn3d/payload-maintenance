@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A switch made by hand now outranks the scheduled window.** Switching maintenance on after a
+  window had ended, or off while it was running, was undone by the schedule. The automation that
+  contradicts your choice is now unticked (auto-disable or auto-enable); tick it again for the next
+  window. The button flips what visitors see, including during a window no cron had saved yet.
+- The `timezone` field is labelled as informative: it never moved the window. No schema change.
+- The README explains how to authenticate the `schedule-check` cron with an API key.
 - **`maintenance-uninstall --dry-run` deleted the data.** `payload run` does not hand `--options`
   to the script it runs, so the purge step never saw them. **If you use 0.9.0 or 0.9.1, do not run
   their uninstaller or their `purge-data.mjs`:** `--dry-run` deleted the subscribers, analytics,
