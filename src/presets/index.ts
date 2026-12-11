@@ -49,14 +49,14 @@ export const presets: MaintenancePreset[] = [
         fr: {
           title: 'Maintenance en cours',
           description: 'Notre site fait peau neuve pour vous offrir une meilleure expérience.\nNous serons de retour très bientôt.',
-          buttonLabel: 'Nous contacter',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
         en: {
           title: 'Scheduled Maintenance',
           description: 'Our site is getting a fresh look to provide you with a better experience.\nWe will be back very soon.',
-          buttonLabel: 'Contact us',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
       },
     },
@@ -121,14 +121,14 @@ export const presets: MaintenancePreset[] = [
         fr: {
           title: 'Nous revenons bientot',
           description: 'Notre site est actuellement en maintenance.\nMerci de votre patience.',
-          buttonLabel: 'Nous contacter',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
         en: {
           title: 'We\'ll be back soon',
           description: 'Our site is currently under maintenance.\nThank you for your patience.',
-          buttonLabel: 'Contact us',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
       },
     },
@@ -157,14 +157,14 @@ export const presets: MaintenancePreset[] = [
         fr: {
           title: 'Expérience en préparation',
           description: 'Nous peaufinons chaque détail pour créer quelque chose d\'exceptionnel.\nVotre patience est notre plus belle récompense.',
-          buttonLabel: 'Découvrir bientôt',
-          buttonUrl: '#',
+          buttonLabel: '',
+          buttonUrl: '',
         },
         en: {
           title: 'Experience in the making',
           description: 'We\'re perfecting every detail to create something exceptional.\nYour patience is our greatest reward.',
-          buttonLabel: 'Discover soon',
-          buttonUrl: '#',
+          buttonLabel: '',
+          buttonUrl: '',
         },
       },
     },
@@ -229,14 +229,14 @@ export const presets: MaintenancePreset[] = [
         fr: {
           title: 'Maintenance programmée',
           description: 'Nous améliorons notre site pour mieux vous servir.\nLe service sera rétabli dans quelques instants.',
-          buttonLabel: 'En savoir plus',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
         en: {
           title: 'Scheduled maintenance',
           description: 'We\'re improving our site to serve you better.\nService will be restored shortly.',
-          buttonLabel: 'Learn more',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
       },
     },
@@ -265,14 +265,14 @@ export const presets: MaintenancePreset[] = [
         fr: {
           title: 'On revient avec du nouveau',
           description: 'Notre équipe prépare une nouvelle expérience pour vous.\nRestez à l\'écoute, ça arrive très vite !',
-          buttonLabel: 'Nous contacter',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
         en: {
           title: 'Coming back with something new',
           description: 'Our team is preparing a new experience for you.\nStay tuned, it\'s coming very soon!',
-          buttonLabel: 'Contact us',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
       },
     },
@@ -301,14 +301,14 @@ export const presets: MaintenancePreset[] = [
         fr: {
           title: 'Déploiement en cours',
           description: 'Nous mettons à jour nos systèmes.\nTemps d\'arrêt estimé : quelques minutes.',
-          buttonLabel: 'Status page',
-          buttonUrl: '#',
+          buttonLabel: '',
+          buttonUrl: '',
         },
         en: {
           title: 'Deployment in progress',
           description: 'We\'re updating our systems.\nEstimated downtime: a few minutes.',
-          buttonLabel: 'Status page',
-          buttonUrl: '#',
+          buttonLabel: '',
+          buttonUrl: '',
         },
       },
     },
@@ -337,14 +337,14 @@ export const presets: MaintenancePreset[] = [
         fr: {
           title: 'Le spectacle se prépare',
           description: 'Notre site se transforme sous les lumières du nord.\nRevenez bientôt pour découvrir la nouvelle expérience.',
-          buttonLabel: 'Nous contacter',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
         en: {
           title: 'The show is being prepared',
           description: 'Our site is transforming under the northern lights.\nCome back soon to discover the new experience.',
-          buttonLabel: 'Contact us',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
       },
     },
@@ -373,14 +373,14 @@ export const presets: MaintenancePreset[] = [
         fr: {
           title: 'SYSTÈME EN MISE À JOUR',
           description: 'Les circuits sont en cours de reconfiguration.\nReconnexion imminente.',
-          buttonLabel: 'Status',
-          buttonUrl: '#',
+          buttonLabel: '',
+          buttonUrl: '',
         },
         en: {
           title: 'SYSTEM UPGRADING',
           description: 'Circuits are being reconfigured.\nReconnection imminent.',
-          buttonLabel: 'Status',
-          buttonUrl: '#',
+          buttonLabel: '',
+          buttonUrl: '',
         },
       },
     },
@@ -445,14 +445,14 @@ export const presets: MaintenancePreset[] = [
         fr: {
           title: 'Dans les étoiles',
           description: 'Notre univers numérique est en pleine expansion.\nBientôt une nouvelle constellation de fonctionnalités.',
-          buttonLabel: 'Nous contacter',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
         en: {
           title: 'Among the stars',
           description: 'Our digital universe is expanding.\nA new constellation of features is coming soon.',
-          buttonLabel: 'Contact us',
-          buttonUrl: 'mailto:contact@example.com',
+          buttonLabel: '',
+          buttonUrl: '',
         },
       },
     },
@@ -467,7 +467,8 @@ export function getPreset(id: string): MaintenancePreset | undefined {
 }
 
 /**
- * Convert a preset to Payload global data format.
+ * Convert a preset to Payload global data format. A preset is a look: it does
+ * not switch the signup form on or off, and carries no button of its own.
  */
 export function presetToPayloadData(preset: MaintenancePreset, languages: string[] = ['fr', 'en']) {
   const messages = languages
@@ -485,7 +486,6 @@ export function presetToPayloadData(preset: MaintenancePreset, languages: string
     backgroundOverlayOpacity: preset.config.backgroundOverlayOpacity,
     showProgressBar: preset.config.showProgressBar,
     darkMode: preset.config.darkMode,
-    showNewsletterForm: preset.config.showNewsletterForm,
     googleFont: preset.config.googleFont || '',
     messages,
   }

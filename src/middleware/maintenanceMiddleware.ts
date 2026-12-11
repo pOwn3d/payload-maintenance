@@ -460,7 +460,7 @@ const CRAWLER_FILES = /^\/robots\.txt$|\/[^/]*sitemap[^/]*\.xml$|\/sitemap\/[^/]
  * `.js` is left out: Next serves its scripts under `/_next`, and a dynamic route
  * would otherwise render a page for any path ending in `.js`.
  */
-const STATIC_FILES = /\.(ico|png|jpg|jpeg|gif|svg|webp|css|woff|woff2|ttf|eot|mp4|webm|webmanifest)$/
+const STATIC_FILES = /\.(ico|png|jpg|jpeg|gif|svg|webp|css|woff|woff2|ttf|eot|mp4|webm|webmanifest|lottie)$/
 
 /**
  * Creates a Next.js middleware handler for maintenance mode.

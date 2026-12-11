@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react'
+import { LOTTIE_PLAYER } from '../utils/lottiePlayer.js'
 
 // ─── Types ───
 
@@ -915,6 +916,17 @@ export const MaintenancePage: React.FC<MaintenancePageProps> = ({
     }).catch(() => {})
   }, [statusEndpoint])
 
+  // React does not run a <script> it renders: the player is added by hand, once.
+  useEffect(() => {
+    if (!data?.lottieUrl || document.getElementById('m-lottie-player')) return
+    const player = document.createElement('script')
+    player.id = 'm-lottie-player'
+    player.src = LOTTIE_PLAYER.src
+    player.integrity = LOTTIE_PLAYER.integrity
+    player.crossOrigin = 'anonymous'
+    document.head.appendChild(player)
+  }, [data?.lottieUrl])
+
   const isDark = useColorMode(data?.darkMode || 'dark')
   const countdown = useCountdown(data?.estimatedEnd)
 
@@ -1012,11 +1024,6 @@ export const MaintenancePage: React.FC<MaintenancePageProps> = ({
           rel="stylesheet"
           href={`https://fonts.googleapis.com/css2?family=${encodeURIComponent(data.googleFont)}:wght@400;600;700;800&display=swap`}
         />
-      )}
-
-      {/* Lottie player script */}
-      {data.lottieUrl && (
-        <script src="https://unpkg.com/@dotlottie/player-component@2/dist/dotlottie-player.mjs" type="module" />
       )}
 
       {/* Progress bar */}

@@ -275,7 +275,13 @@ describe('middleware — fichiers statiques et favicons', () => {
     installFetch({ status: maintenanceOn() })
     const middleware = await makeMiddleware()
 
-    for (const path of ['/favicon.ico', '/favicon-32x32.png', '/favicon/site.webmanifest']) {
+    for (const path of [
+      '/favicon.ico',
+      '/favicon-32x32.png',
+      '/favicon/site.webmanifest',
+      // The animation of the maintenance page itself, served from public/.
+      '/animations/work.lottie',
+    ]) {
       expect(await middleware(request(path)), path).toBeNull()
     }
   })

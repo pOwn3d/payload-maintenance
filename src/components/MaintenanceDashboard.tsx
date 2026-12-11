@@ -43,6 +43,10 @@ const dashboardTranslations: Record<string, Record<string, string>> = {
     disable: 'Desactiver',
     enable: 'Activer',
     presetsTitle: 'Templates pre-configures — Cliquez pour appliquer',
+    confirmPreset: 'Appliquer le préréglage « {name} » ? Le modèle, les couleurs et la police de la page seront remplacés. Vos messages sont conservés.',
+    apply: 'Appliquer',
+    cancel: 'Annuler',
+    presetFailed: 'Le préréglage n’a pas été appliqué',
     status: 'Statut',
     maintenanceActive: 'Maintenance ACTIVE',
     siteOnline: 'Site en ligne',
@@ -76,6 +80,10 @@ const dashboardTranslations: Record<string, Record<string, string>> = {
     disable: 'Disable',
     enable: 'Enable',
     presetsTitle: 'Pre-configured templates — Click to apply',
+    confirmPreset: 'Apply the “{name}” preset? The template, colours and font of the page are replaced. Your messages are kept.',
+    apply: 'Apply',
+    cancel: 'Cancel',
+    presetFailed: 'The preset was not applied',
     status: 'Status',
     maintenanceActive: 'Maintenance ACTIVE',
     siteOnline: 'Site online',
@@ -141,6 +149,9 @@ export const MaintenanceDashboard: React.FC = () => {
   const [showPreview, setShowPreview] = useState(false)
   const [showPresets, setShowPresets] = useState(false)
   const [presetSuccess, setPresetSuccess] = useState<string | null>(null)
+  /** Preset clicked and waiting for the confirmation. */
+  const [pendingPreset, setPendingPreset] = useState<PresetInfo | null>(null)
+  const [presetError, setPresetError] = useState<string | null>(null)
   const [basePath, setBasePath] = useState(DEFAULT_BASE_PATH)
   const [globalSlug, setGlobalSlug] = useState('maintenance')
   const lang = useDashboardLang()
@@ -210,6 +221,8 @@ export const MaintenanceDashboard: React.FC = () => {
   }, [basePath, fetchAll])
 
   const applyPreset = useCallback(async (presetId: string) => {
+    setPendingPreset(null)
+    setPresetError(null)
     setApplyingPreset(presetId)
     try {
       const res = await fetch(`${basePath}/presets/apply`, {
@@ -221,8 +234,13 @@ export const MaintenanceDashboard: React.FC = () => {
         setPresetSuccess(presetId)
         setTimeout(() => setPresetSuccess(null), 3000)
         fetchAll()
+      } else {
+        setPresetError(`HTTP ${res.status}`)
       }
-    } catch (err) { console.warn('[maintenance] Preset apply failed', err) } finally { setApplyingPreset(null) }
+    } catch (err) {
+      console.warn('[maintenance] Preset apply failed', err)
+      setPresetError(err instanceof Error ? err.message : String(err))
+    } finally { setApplyingPreset(null) }
   }, [basePath, fetchAll])
 
   if (!status) {
@@ -310,11 +328,31 @@ export const MaintenanceDashboard: React.FC = () => {
           <h2 style={{ fontSize: '1.1rem', fontWeight: 600, marginBottom: '1rem' }}>
             {dt(lang, 'presetsTitle')}
           </h2>
+          {pendingPreset && (
+            <div
+              role="alertdialog"
+              aria-labelledby="maint-confirm-text"
+              style={{ position: 'sticky', top: 'calc(var(--app-header-height, 0px) + 0.5rem)', zIndex: 5, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.75rem', padding: '0.75rem 1rem', marginBottom: '1rem', borderRadius: '0.5rem', border: '1px solid #d97706', background: 'var(--theme-elevation-50, #fffbeb)' }}
+            >
+              <p id="maint-confirm-text" style={{ margin: 0, flex: '1 1 16rem', fontSize: '0.85rem', lineHeight: 1.5 }}>
+                {dt(lang, 'confirmPreset').replace('{name}', pendingPreset.name[lang as 'fr' | 'en'] || pendingPreset.name.en)}
+              </p>
+              <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <button type="button" className="maint-header-btn" onClick={() => applyPreset(pendingPreset.id)}>{dt(lang, 'apply')}</button>
+                <button type="button" className="maint-header-btn" autoFocus onClick={() => setPendingPreset(null)}>{dt(lang, 'cancel')}</button>
+              </div>
+            </div>
+          )}
+          {presetError && (
+            <p role="alert" title={presetError} style={{ color: '#ef4444', fontSize: '0.85rem', margin: '0 0 1rem' }}>
+              {dt(lang, 'presetFailed')} ({presetError})
+            </p>
+          )}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '1rem' }}>
             {presets.map((preset) => (
               <button
                 key={preset.id}
-                onClick={() => applyPreset(preset.id)}
+                onClick={() => { setPresetError(null); setPendingPreset(preset) }}
                 disabled={applyingPreset === preset.id}
                 style={{
                   padding: 0, borderRadius: '0.75rem', overflow: 'hidden',

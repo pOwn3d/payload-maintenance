@@ -40,7 +40,7 @@ Since 0.6.0 the plugin is admin-only and fails closed: the configuration global 
 
 - **Self-contained maintenance page** — served as standalone HTML by `GET /api/maintenance/page`. No `/maintenance` route to create in your app.
 - **12 page templates** — from `minimal` to canvas-based `particles`, plus a `custom` HTML template with `{{variables}}`.
-- **12 one-click presets** — template + colors + fonts + messages, applied from the admin dashboard.
+- **12 presets** — template + colors + font, with starter messages, applied from the admin dashboard.
 - **Multi-language page** — per-language title, description and CTA configured in the admin, with browser-language auto-detection and a switcher. The page chrome (countdown labels, contact and newsletter strings) ships in 10 languages: `fr`, `en`, `de`, `es`, `it`, `pt`, `nl`, `ja`, `ar`, `zh`.
 - **Scheduled maintenance** — start/end dates with auto-enable and auto-disable, applied to the public status as time passes and saved by `POST /api/maintenance/schedule-check` ([wire it to a cron](#scheduled-maintenance)). A switch made by hand outranks the window.
 - **Audit history** — every activation and deactivation is logged with who triggered it and how long the site was down, plus every webhook that exhausted its retries.
@@ -262,7 +262,7 @@ Everything passed to `createMaintenanceMiddleware()`.
 
 ### Paths left open
 
-Whatever the options say, these are never blocked: `/_next`, static files (`.ico .png .jpg .jpeg .gif .svg .webp .css .woff .woff2 .ttf .eot .mp4 .webm .webmanifest`), `/robots.txt` and XML sitemaps (`sitemap*.xml`, `*-sitemap.xml`, `sitemap/<name>.xml`), so crawlers keep reading them during maintenance.
+Whatever the options say, these are never blocked: `/_next`, static files (`.ico .png .jpg .jpeg .gif .svg .webp .css .woff .woff2 .ttf .eot .mp4 .webm .webmanifest .lottie`), `/robots.txt` and XML sitemaps (`sitemap*.xml`, `*-sitemap.xml`, `sitemap/<name>.xml`), so crawlers keep reading them during maintenance.
 
 Scripts of your own in `public/` (`/sw.js`, a widget…) are blocked like any page. To keep one open, list it in `excludedPaths`.
 
@@ -319,7 +319,7 @@ Chosen from the `template` select on the maintenance global. All 12 are rendered
 
 ## Presets
 
-Template + colors + font + messages, applied in one click from the admin dashboard. Listed by `GET /api/maintenance/presets`, applied by `POST /api/maintenance/presets/apply`.
+A look (template, colors, font), applied from the admin dashboard after a confirmation. Your messages and the signup-form setting are kept; the preset's own starter messages are written only on a page that has none, in the configured languages it speaks (French, English). Listed by `GET /api/maintenance/presets`, applied by `POST /api/maintenance/presets/apply`.
 
 | Preset | Template | Style |
 |--------|----------|-------|
@@ -335,6 +335,10 @@ Template + colors + font + messages, applied in one click from the admin dashboa
 | `cyberpunk-neon` | neon | Magenta/cyan cyberpunk (Orbitron) |
 | `mesh-modern` | mesh | Indigo/rose modern blobs (Geist) |
 | `particles-cosmic` | particles | Deep space constellation (Inter) |
+
+**Light mode** (`darkMode: light`, or `auto` on a light system): on the page served at `/api/maintenance/page`, colors that are already light are kept, others become dark text on white. The `gradient` template keeps its colors. The `MaintenancePage` component does not adapt the colors yet.
+
+**Lottie**: the player (`@dotlottie/player-component` 2.7.12, loaded from unpkg with an integrity check) is fetched only when an animation URL is set; a strict Content-Security-Policy must allow `https://unpkg.com`. A `.json` animation served from your own `public/` folder needs its path in `excludedPaths`.
 
 ## Scheduled maintenance
 

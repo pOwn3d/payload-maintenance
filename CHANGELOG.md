@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Served page: `mailto:` and `tel:` buttons no longer point to `#`; the language switcher changes
+  the language; the title is readable instead of a solid bar; the Lottie player is actually loaded
+  (also in `MaintenancePage`); light mode now applies; `aurora` and `neon` are readable on a light
+  system, buttons included.
+- A preset asks for confirmation, keeps your messages and the signup-form setting, adds no button
+  (they pointed to a placeholder address or `#`), no longer fails when none of the configured
+  languages is French or English, and the dashboard says when applying fails.
 - The signup form of the `MaintenancePage` component always failed, without a message.
 - The success message no longer promises an e-mail: the plugin sends none. The subscriber CSV gains
   `consentAt`, `consentSource` and `unsubscribeUrl`, after the existing columns.

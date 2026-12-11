@@ -1,4 +1,5 @@
 import type { PayloadHandler } from 'payload'
+import { LOTTIE_PLAYER } from '../utils/lottiePlayer.js'
 
 /**
  * Standalone HTML maintenance page endpoint.
@@ -170,6 +171,15 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
 .m-social a{display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);transition:all .25s}
 .m-social a:hover{transform:translateY(-2px);background:var(--m-accent,rgba(255,255,255,.04));border-color:var(--m-accent,rgba(255,255,255,.12))}
 
+/* Expected return date */
+.m-end{opacity:.5}
+
+/* Light palette, and the two templates with text over colour */
+.m-light .m-newsletter input[type=email]{border-color:rgba(15,23,42,.45)!important;background:#fff!important}
+.m-light .m-social a{border-color:rgba(15,23,42,.2);background:rgba(15,23,42,.04)}
+.m-light .m-ring-wrap circle:first-child{stroke:rgba(15,23,42,.12)}
+.m-light .m-contact,.m-light .m-end,.m-light .m-flip-label,.m-light .m-ring-label,.m-strict .m-contact,.m-strict .m-end,.m-strict .m-flip-label{opacity:.85}
+
 /* Emoji */
 .m-emoji{font-size:2.5rem;margin-bottom:.75rem}
 
@@ -256,7 +266,8 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
       .replace(/'/g, '&#39;');
   }
 
-  // Only http(s), mailto and site-relative paths may reach an href/src.
+  // Only http(s), site-relative paths and, for a link, mailto: or tel: may reach
+  // an href/src.
   // 'javascript:' and 'data:' are the classic stored-XSS payloads for a field
   // an editor can fill in.
   function safeUrl(u, allowMailto) {
@@ -265,7 +276,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
     if (/^\\/(?!\\/)/.test(raw)) return raw;
     var lower = raw.toLowerCase();
     if (lower.indexOf('http://') === 0 || lower.indexOf('https://') === 0) return raw;
-    if (allowMailto && lower.indexOf('mailto:') === 0) return raw;
+    if (allowMailto && (lower.indexOf('mailto:') === 0 || lower.indexOf('tel:') === 0)) return raw;
     return '';
   }
 
@@ -313,6 +324,31 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
     return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   }
 
+  // ─── Palette ───
+  // Brightness of a hex colour, from 0 to 255; -1 for any other notation.
+  function brightness(colour) {
+    var hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(colour);
+    if (!hex) return -1;
+    var h = hex[1].length === 3 ? hex[1].replace(/./g, '$&$&') : hex[1];
+    return (parseInt(h.slice(0,2),16) * 299 + parseInt(h.slice(2,4),16) * 587 + parseInt(h.slice(4,6),16) * 114) / 1000;
+  }
+
+  // The dark templates carry small text over colour: they get the strict colours.
+  function isStrict(template) { return template === 'aurora' || template === 'neon'; }
+
+  // Black or white, whichever reads better, is always at 4.5 or more.
+  function onColour(colour) {
+    var hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(colour);
+    if (!hex) return '#fff';
+    var h = hex[1].length === 3 ? hex[1].replace(/./g, '$&$&') : hex[1];
+    var parts = [0,2,4].map(function(i) {
+      var v = parseInt(h.slice(i,i+2),16) / 255;
+      return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    });
+    var l = 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2];
+    return l > 0.179 ? '#000' : '#fff';
+  }
+
   // ─── Build countdown rings (SVG) ───
   function countdownRing(val, max, label, accent, textColor) {
     var r = 40, c = 2 * Math.PI * r;
@@ -358,7 +394,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
       // vanishes on the first keystroke. This is the only form control the
       // plugin renders, and it had none.
       '<input type="email" id="m-nl-email" aria-label="'+esc(t(currentLang,'emailLabel'))+'" placeholder="'+esc(data.newsletterPlaceholder || 'votre@email.com')+'" required style="color:'+esc(textColor)+'">' +
-      '<button type="submit" style="background:'+esc(accent)+'">'+esc(data.newsletterButtonLabel || 'Me notifier')+'</button>' +
+      '<button type="submit" style="background:'+esc(accent)+';color:'+(isStrict(data.template) ? onColour(accent) : '#fff')+'">'+esc(data.newsletterButtonLabel || 'Me notifier')+'</button>' +
       '<label class="m-consent" style="color:'+esc(textColor)+'"><input type="checkbox" id="m-nl-consent" required><span>'+esc(t(currentLang,'consent'))+'</span></label>' +
       '</form></div>';
   }
@@ -408,7 +444,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
     }
 
     // Title
-    h += '<h1 class="m-title" style="background:linear-gradient(135deg,'+esc(textColor)+','+esc(accent)+')">'+esc(msg ? msg.title : 'Maintenance')+'</h1>';
+    h += '<h1 class="m-title" style="background-image:linear-gradient(135deg,'+esc(textColor)+','+esc(accent)+')">'+esc(msg ? msg.title : 'Maintenance')+'</h1>';
 
     // Description
     h += '<p class="m-desc" style="color:'+esc(textColor)+'">'+esc(msg ? msg.description : '')+'</p>';
@@ -442,7 +478,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
 
     // Estimated end without countdown
     if (!showCountdown && data.estimatedEnd) {
-      h += '<p style="font-size:.85rem;opacity:.5;margin-bottom:1.5rem;color:'+esc(textColor)+'">'+t(currentLang,'returnDate')+' '+formatDate(data.estimatedEnd, currentLang)+'</p>';
+      h += '<p class="m-end" style="font-size:.85rem;margin-bottom:1.5rem;color:'+esc(textColor)+'">'+t(currentLang,'returnDate')+' '+formatDate(data.estimatedEnd, currentLang)+'</p>';
     }
 
     // Newsletter
@@ -450,7 +486,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
 
     // CTA
     if (msg && msg.buttonLabel && msg.buttonUrl) {
-      h += '<a href="'+esc(safeUrl(msg.buttonUrl) || '#')+'" class="m-cta" style="background:'+esc(accent)+';box-shadow:0 4px 14px '+esc(accent)+'40">' +
+      h += '<a href="'+esc(safeUrl(msg.buttonUrl, true) || '#')+'" class="m-cta" style="background:'+esc(accent)+';color:'+(isStrict(data.template) ? onColour(accent) : '#fff')+';box-shadow:0 4px 14px '+esc(accent)+'40">' +
         esc(msg.buttonLabel) +
         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14M12 5l7 7-7 7"/></svg></a>';
     }
@@ -526,8 +562,8 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
   }
 
   // ─── Aurora wrapper ───
-  function wrapAurora(data, content, textColor, accent) {
-    return '<div class="m-root" style="background:#0a0e27;color:'+esc(textColor)+';overflow:hidden">' +
+  function wrapAurora(data, content, bg, textColor, accent, light) {
+    return '<div class="m-root" style="background:'+(light ? esc(bg) : '#0a0e27')+';color:'+esc(textColor)+';overflow:hidden">' +
       // Aurora layers
       '<div style="position:absolute;inset:0;overflow:hidden;z-index:0">' +
         '<div style="position:absolute;bottom:0;left:-30%;width:160%;height:60%;background:linear-gradient(180deg,transparent,'+esc(accent)+'33,#2dd4bf44,#a78bfa55,transparent);filter:blur(60px);animation:aurora-shift1 8s ease-in-out infinite;will-change:transform;opacity:.8"></div>' +
@@ -553,12 +589,12 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
       // Stars
       '<div style="position:absolute;inset:0;z-index:0;background:radial-gradient(1px 1px at 10% 20%,rgba(255,255,255,.4),transparent),radial-gradient(1px 1px at 30% 60%,rgba(255,255,255,.3),transparent),radial-gradient(1px 1px at 50% 10%,rgba(255,255,255,.5),transparent),radial-gradient(1px 1px at 70% 40%,rgba(255,255,255,.3),transparent),radial-gradient(1px 1px at 90% 70%,rgba(255,255,255,.4),transparent),radial-gradient(1.5px 1.5px at 15% 80%,rgba(255,255,255,.2),transparent),radial-gradient(1.5px 1.5px at 85% 15%,rgba(255,255,255,.3),transparent)"></div>' +
       // Glass content card
-      '<div class="m-glass-card" style="background:rgba(10,14,39,.45);border:1px solid rgba(255,255,255,.1);backdrop-filter:blur(24px) saturate(1.4);box-shadow:0 24px 80px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.08)">'+content+'</div>' +
+      '<div class="m-glass-card" style="background:'+(light ? 'rgba(255,255,255,.88)' : 'rgba(10,14,39,.45)')+';border:1px solid rgba(255,255,255,.1);backdrop-filter:blur(24px) saturate(1.4);box-shadow:0 24px 80px rgba(0,0,0,'+(light ? '.12' : '.4')+'),inset 0 1px 0 rgba(255,255,255,.08)">'+content+'</div>' +
     '</div>';
   }
 
   // ─── Neon wrapper ───
-  function wrapNeon(data, content, textColor, accent) {
+  function wrapNeon(data, content, bg, textColor, accent, light) {
     var neonC1 = accent;
     var neonC2 = accent;
     // Determine complementary neon color
@@ -569,7 +605,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
     } else {
       neonC2 = accent;
     }
-    return '<div class="m-root" style="background:#0a0a0a;color:'+esc(textColor)+';overflow:hidden;--neon-c1:'+esc(neonC1)+';--neon-c2:'+esc(neonC2)+'">' +
+    return '<div class="m-root" style="background:'+(light ? esc(bg) : '#0a0a0a')+';color:'+esc(textColor)+';overflow:hidden;--neon-c1:'+esc(neonC1)+';--neon-c2:'+esc(neonC2)+'">' +
       // Grid background
       '<div class="m-neon-grid"></div>' +
       // Scanning line
@@ -583,7 +619,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
       '<div style="position:absolute;width:400px;height:400px;border-radius:50%;background:'+esc(accent)+';filter:blur(150px);opacity:.07;top:-100px;right:-100px;z-index:0"></div>' +
       '<div style="position:absolute;width:300px;height:300px;border-radius:50%;background:'+esc(neonC2)+';filter:blur(120px);opacity:.05;bottom:-80px;left:-60px;z-index:0"></div>' +
       // Content card with neon border
-      '<div style="position:relative;z-index:1;max-width:600px;width:90%;padding:3rem 2.5rem;border-radius:1rem;background:rgba(10,10,10,.8);border:1px solid '+esc(accent)+'44;animation:neon-box-pulse 3s ease-in-out infinite;backdrop-filter:blur(12px);display:flex;flex-direction:column;align-items:center;text-align:center">'+content+'</div>' +
+      '<div style="position:relative;z-index:1;max-width:600px;width:90%;padding:3rem 2.5rem;border-radius:1rem;background:'+(light ? 'rgba(255,255,255,.92)' : 'rgba(10,10,10,.8)')+';border:1px solid '+esc(accent)+'44;animation:neon-box-pulse 3s ease-in-out infinite;backdrop-filter:blur(12px);display:flex;flex-direction:column;align-items:center;text-align:center">'+content+'</div>' +
     '</div>';
   }
 
@@ -729,16 +765,20 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
 
   // ─── Render ───
   function render(data) {
-    var dark = isDarkMode(data.darkMode || 'dark');
-    var rawBg = col(data.backgroundColor, '#0f172a');
-    var rawText = col(data.textColor, '#f8fafc');
-    var bg = dark ? rawBg : (data.darkMode === 'auto' ? '#ffffff' : rawBg);
-    var textColor = dark ? rawText : (data.darkMode === 'auto' ? '#1e293b' : rawText);
+    var light = !isDarkMode(data.darkMode || 'dark');
+    var bg = col(data.backgroundColor, '#0f172a');
+    var textColor = col(data.textColor, '#f8fafc');
+    // The gradient template paints its own coloured surface: it keeps its text.
+    if (data.template === 'gradient') light = false;
+    // Light mode keeps colours that are already light, and replaces the others.
+    if (light && !(brightness(textColor) >= 0 && brightness(bg) > brightness(textColor))) {
+      bg = '#ffffff';
+      textColor = '#1e293b';
+    }
     var accent = col(data.accentColor, '#3b82f6');
     var overlayOpacity = (data.backgroundOverlayOpacity != null ? data.backgroundOverlayOpacity : 70) / 100;
 
     var msgs = data.messages || [];
-    currentLang = detectLanguage(msgs);
     var msg = msgs.find(function(m){ return m.language === currentLang; }) || msgs[0];
     var cd = data.estimatedEnd ? getCountdown(data.estimatedEnd) : { days:0,hours:0,minutes:0,seconds:0,expired:true };
     var glass = data.template === 'glassmorphism';
@@ -756,9 +796,9 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
       case 'video-background':
         page = wrapVideo(data, contentHTML, bg, textColor, accent, overlayOpacity); break;
       case 'aurora':
-        page = wrapAurora(data, contentHTML, textColor, accent); break;
+        page = wrapAurora(data, contentHTML, bg, textColor, accent, light); break;
       case 'neon':
-        page = wrapNeon(data, contentHTML, textColor, accent); break;
+        page = wrapNeon(data, contentHTML, bg, textColor, accent, light); break;
       case 'mesh':
         page = wrapMesh(data, contentHTML, bg, textColor, accent); break;
       case 'particles':
@@ -777,9 +817,15 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
       document.body.style.fontFamily = '"'+String(data.googleFont).replace(/[^\\w \\-]/g, '')+'", system-ui, -apple-system, sans-serif';
     }
 
-    // Lottie script
-    if (data.lottieUrl) {
-      extras += '<script src="https://unpkg.com/@dotlottie/player-component@2/dist/dotlottie-player.mjs" type="module"><\\/script>';
+    // Lottie player: a script written through innerHTML never runs, so it is
+    // created as an element, once.
+    if (data.lottieUrl && !document.getElementById('m-lottie-player')) {
+      var player = document.createElement('script');
+      player.id = 'm-lottie-player';
+      player.src = ${JSON.stringify(LOTTIE_PLAYER.src)};
+      player.integrity = ${JSON.stringify(LOTTIE_PLAYER.integrity)};
+      player.crossOrigin = 'anonymous';
+      document.head.appendChild(player);
     }
 
     // Progress bar
@@ -793,10 +839,14 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
       var sw = '<div class="m-lang-switcher">';
       langs.forEach(function(l) {
         var active = l === currentLang;
-        sw += '<button class="m-lang-btn" data-lang="'+esc(l)+'" style="' +
-          'border:'+(active ? '2px solid '+accent : '1px solid rgba(255,255,255,.15)') +';'+
-          'background:'+(active ? accent : 'rgba(0,0,0,.4)') +';'+
-          'color:'+esc(textColor)+';font-weight:'+(active ? '700' : '400')+'">'+esc(l)+'</button>';
+        var look = active
+          ? (isStrict(data.template) ? [accent, onColour(accent)] : light ? [textColor, bg] : [accent, textColor])
+          : [light ? '#ffffff' : 'rgba(0,0,0,.4)', textColor];
+        var border = active ? '2px solid '+accent : '1px solid '+(light ? 'rgba(15,23,42,.25)' : 'rgba(255,255,255,.15)');
+        sw += '<button class="m-lang-btn" data-lang="'+esc(l)+'" aria-pressed="'+active+'" style="' +
+          'border:'+esc(border)+';'+
+          'background:'+esc(look[0])+';'+
+          'color:'+esc(look[1])+';font-weight:'+(active ? '700' : '400')+'">'+esc(l)+'</button>';
       });
       sw += '</div>';
       extras += sw;
@@ -834,7 +884,9 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
     if (msg && msg.title) document.title = msg.title;
 
     // Render
-    document.getElementById('app').innerHTML = extras + page;
+    var app = document.getElementById('app');
+    app.className = (light ? 'm-light' : '') + (isStrict(data.template) ? ' m-strict' : '');
+    app.innerHTML = extras + page;
 
     // Set body background to match
     document.body.style.background = bg;
@@ -868,7 +920,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
           body: JSON.stringify({ email: email, language: currentLang, consent: true })
         }).then(function(r) {
           if (r.ok) {
-            nlForm.parentElement.innerHTML = '<div class="m-newsletter-success"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="'+accent+'" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg><span style="color:'+accent+'">'+t(currentLang,'newsletterSuccess')+'</span></div>';
+            nlForm.parentElement.innerHTML = '<div class="m-newsletter-success"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="'+accent+'" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg><span style="color:'+(light || isStrict(data.template) ? textColor : accent)+'">'+t(currentLang,'newsletterSuccess')+'</span></div>';
           } else {
             if (btn) { btn.disabled = false; btn.textContent = data.newsletterButtonLabel || 'Me notifier'; }
             alert(t(currentLang, 'newsletterError'));
@@ -912,17 +964,26 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
       }, 1000);
     }
 
-    // Neon: add neon-pulse animation to title
+    // Neon: glowing title on the dark page only. The text fill is set too: the
+    // class makes it transparent for the clipped gradient.
     if (data.template === 'neon') {
       var neonTitle = document.querySelector('.m-title');
       if (neonTitle) {
+        var neonColour = light ? textColor : accent;
         neonTitle.classList.add('m-neon-title');
-        neonTitle.style.animation = 'neon-pulse 2s ease-in-out infinite';
-        neonTitle.style.webkitTextFillColor = '';
-        neonTitle.style.backgroundClip = '';
-        neonTitle.style.webkitBackgroundClip = '';
-        neonTitle.style.background = 'none';
-        neonTitle.style.color = accent;
+        if (!light) neonTitle.style.animation = 'neon-pulse 2s ease-in-out infinite';
+        neonTitle.style.backgroundImage = 'none';
+        neonTitle.style.webkitTextFillColor = neonColour;
+        neonTitle.style.color = neonColour;
+      }
+    }
+    // Aurora on a light page: the accent end of the gradient is too faint.
+    if (data.template === 'aurora' && light) {
+      var auroraTitle = document.querySelector('.m-title');
+      if (auroraTitle) {
+        auroraTitle.style.backgroundImage = 'none';
+        auroraTitle.style.webkitTextFillColor = textColor;
+        auroraTitle.style.color = textColor;
       }
     }
 
@@ -983,6 +1044,8 @@ body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background
         app.appendChild(frame);
         return;
       }
+      // Detected once: a later render keeps the language the visitor picked.
+      currentLang = detectLanguage(data.messages || []);
       render(data);
     })
     .catch(function() {

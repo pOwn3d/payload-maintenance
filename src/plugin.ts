@@ -314,7 +314,11 @@ export const maintenancePlugin =
       {
         path: `${basePath}/presets/apply`,
         method: 'post' as const,
-        handler: createApplyPresetHandler(globalSlug, adminOptions),
+        handler: createApplyPresetHandler(
+          globalSlug,
+          adminOptions,
+          pluginConfig.languages?.map((language) => language.value),
+        ),
       },
     )
 
