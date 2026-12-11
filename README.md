@@ -529,7 +529,7 @@ import type { MaintenanceMiddlewareConfig } from '@consilioweb/payload-maintenan
 
 ## Upgrading
 
-### 0.9.1 -> next release
+### 0.9.1 -> 0.10.0
 
 **No schema change** when you come from 0.9.x. Coming from 0.8.x or older, read the next section first.
 
