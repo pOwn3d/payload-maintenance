@@ -99,3 +99,38 @@ describe('unauthorizedResponse', () => {
     await expect(res.json()).resolves.toEqual({ error: 'Unauthorized' })
   })
 })
+
+describe('isMaintenanceAdmin — access.admin de la collection', () => {
+  const withPanelRule = (
+    user: { collection: string; role?: string },
+    rule: (args: { req: PayloadRequest }) => boolean | Promise<boolean>,
+    adminCollection = 'users',
+  ) =>
+    ({
+      user,
+      payload: {
+        config: { admin: { user: adminCollection } },
+        collections: { [user.collection]: { config: { access: { admin: rule } } } },
+      },
+    }) as unknown as PayloadRequest
+
+  const adminsOnly = async ({ req }: { req: PayloadRequest }) =>
+    (req.user as unknown as { role?: string }).role === 'admin'
+
+  it('refuse un compte de la collection admin que le panneau refuse', async () => {
+    const customer = withPanelRule({ collection: 'users', role: 'customer' }, adminsOnly)
+    const admin = withPanelRule({ collection: 'users', role: 'admin' }, adminsOnly)
+    await expect(isMaintenanceAdmin(customer)).resolves.toBe(false)
+    await expect(isMaintenanceAdmin(admin)).resolves.toBe(true)
+  })
+
+  it('n ouvre pas une autre collection parce que son access.admin accepte', async () => {
+    const req = withPanelRule({ collection: 'partners' }, () => true)
+    await expect(isMaintenanceAdmin(req)).resolves.toBe(false)
+  })
+
+  it('laisse adminAccess prioritaire sur access.admin', async () => {
+    const req = withPanelRule({ collection: 'users', role: 'customer' }, adminsOnly)
+    await expect(isMaintenanceAdmin(req, { adminAccess: () => true })).resolves.toBe(true)
+  })
+})

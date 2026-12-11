@@ -770,6 +770,26 @@ export function createMaintenanceGlobal(
   }
 }
 
+/** A webhook URL is a bearer credential: only its host may reach the logs. */
+function webhookHost(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return '(invalid URL)'
+  }
+}
+
+/** Some `fetch` errors repeat the whole URL, as typed or as normalised. */
+function hideWebhookUrl(message: string, url: string): string {
+  const spellings = [url]
+  try {
+    spellings.push(new URL(url).href)
+  } catch {
+    /* not a URL: only the typed form can appear */
+  }
+  return spellings.reduce((text, spelling) => text.split(spelling).join(webhookHost(url)), message)
+}
+
 // Webhook helper with exponential backoff retry (max 3 attempts)
 export async function fireWebhook(
   webhook: { type: string; url: string },
@@ -808,7 +828,7 @@ export async function fireWebhook(
     lookup,
   })
   if (!guard.ok) {
-    logger.error(`[maintenance] Webhook target refused (${guard.reason}): ${webhook.url}`)
+    logger.error(`[maintenance] Webhook target refused (${guard.reason}): ${webhookHost(webhook.url)}`)
     if (payload && webhookLogsSlug) {
       payload
         .create({
@@ -847,7 +867,7 @@ export async function fireWebhook(
       if (!recheck.ok) {
         lastResponseBody = `Refused before retry: ${recheck.reason}`
         logger.error(
-          `[maintenance] Webhook target refused before retry ${attempt} (${recheck.reason}): ${webhook.url}`,
+          `[maintenance] Webhook target refused before retry ${attempt} (${recheck.reason}): ${webhookHost(webhook.url)}`,
         )
         break
       }
@@ -906,7 +926,9 @@ export async function fireWebhook(
 
       logger.warn(`[maintenance] Webhook attempt ${attempt}/${maxAttempts} failed with status ${res.status}: ${webhook.type}`)
     } catch (e) {
-      logger.warn(`[maintenance] Webhook attempt ${attempt}/${maxAttempts} error: ${e}`)
+      logger.warn(
+        `[maintenance] Webhook attempt ${attempt}/${maxAttempts} error: ${hideWebhookUrl(String(e), webhook.url)}`,
+      )
       lastResponseBody = String(e)
     } finally {
       clearTimeout(timeout)
@@ -920,7 +942,9 @@ export async function fireWebhook(
 
   // All retries failed
   if (!success) {
-    logger.error(`[maintenance] Webhook failed after ${maxAttempts} attempts: ${webhook.type} → ${webhook.url}`)
+    logger.error(
+      `[maintenance] Webhook failed after ${maxAttempts} attempts: ${webhook.type} → ${webhookHost(webhook.url)}`,
+    )
 
     // Log failure to webhook logs collection
     if (payload && webhookLogsSlug) {

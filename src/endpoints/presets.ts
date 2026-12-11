@@ -63,6 +63,7 @@ export function createApplyPresetHandler(
         slug: globalSlug,
         data: data as any,
         overrideAccess: true,
+        req,
       })
 
       return Response.json({

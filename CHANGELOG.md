@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Maintenance rights now follow `access.admin`.** A user of the admin collection must also pass
+  that collection's `access.admin`, when it defines one, to use the admin endpoints, the global and
+  the plugin collections. **Check after upgrading:** an account refused by the panel is now refused
+  here too. This includes `adminCollectionSlug` pointing at a collection whose `access.admin` says
+  no. To grant maintenance rights to such accounts, use `adminAccess`, which keeps priority.
+- Outside maintenance, `GET /status` returns the page settings to administrators only; other callers
+  get `enabled`, `isAuthenticated` and `showDashboardToggle`. If your frontend read other fields
+  from it while the site was open, it no longer receives them.
+- The webhook target check judges IPv6 addresses that embed an IPv4 address in all their spellings.
+- Server logs name the host of a webhook, no longer its full URL.
+- Toggles, presets and scheduled switches are recorded under the user who made the request instead
+  of `system`; that address is also what webhooks announce.
+
 ### Fixed
 
 - **`maintenance-uninstall --dry-run` deleted the data.** `payload run` does not hand `--options`

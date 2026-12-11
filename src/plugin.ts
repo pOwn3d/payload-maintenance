@@ -200,6 +200,7 @@ export const maintenancePlugin =
           mediaSlug,
           excludedPaths,
           pluginConfig.trustedProxyHops,
+          adminOptions,
         ),
       },
       {

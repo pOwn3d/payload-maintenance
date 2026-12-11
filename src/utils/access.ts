@@ -40,11 +40,14 @@ export async function isMaintenanceAdmin(
     opts.adminCollectionSlug ?? (req.payload?.config?.admin?.user as string | undefined)
 
   // A sanitized Payload config always sets `admin.user`. If it is somehow
-  // missing, keep the previous "any authenticated user" behaviour rather than
-  // locking the host out of its own maintenance switch.
-  if (!adminCollection) return true
+  // missing, do not filter on the collection rather than locking the host out of
+  // its own maintenance switch.
+  if (adminCollection && req.user.collection !== adminCollection) return false
 
-  return req.user.collection === adminCollection
+  // A collection may hold accounts that are not administrators. The host says who
+  // may enter the panel with `access.admin`: the same answer applies here.
+  const panelAccess = req.payload?.collections?.[req.user.collection]?.config?.access?.admin
+  return panelAccess ? Boolean(await panelAccess({ req })) : true
 }
 
 /** Shared 401 body — kept identical to the previous inline responses. */

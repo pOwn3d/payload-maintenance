@@ -67,6 +67,25 @@ describe('plugin — câblage de l autorisation vers les collections', () => {
     }
   })
 
+  it('transmet adminAccess a /status, qui reserve les reglages hors maintenance', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const config = (await maintenancePlugin({
+      adminAccess: ({ req }) => (req.user as unknown as { role?: string })?.role === 'ops',
+    })(baseConfig())) as Config
+    const status = (config.endpoints ?? []).find((e) => e.path === '/maintenance/status')!
+    const read = async (role: string) =>
+      (await (
+        await status.handler({
+          headers: new Headers({ 'x-forwarded-for': `198.18.0.${role.length}` }),
+          user: { collection: 'users', role },
+          payload: { findGlobal: async () => ({ enabled: false }) },
+        } as unknown as PayloadRequest)
+      ).json()) as Record<string, unknown>
+
+    expect(await read('ops')).toHaveProperty('template')
+    expect(await read('editor')).not.toHaveProperty('template')
+  })
+
   it('transmet la garde admin a la vue /admin/maintenance', async () => {
     // Régression MNT-VIEW-01 : la vue custom est le SEUL point d autorisation de
     // /admin/maintenance (Payload saute son propre `canAccessAdmin` pour les vues

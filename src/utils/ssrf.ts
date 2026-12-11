@@ -47,10 +47,14 @@ export function isBlockedIPv6(raw: string): boolean {
   const zone = ip.indexOf('%')
   if (zone !== -1) ip = ip.slice(0, zone)
 
-  // IPv4-mapped / IPv4-compatible / NAT64 forms: `::ffff:10.0.0.1` reaches the
-  // very same host as `10.0.0.1`, so it is judged on its embedded v4 address.
-  const embedded = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(ip)
-  if (embedded) return isBlockedIPv4(embedded[1]!)
+  // A dotted tail (`::ffff:10.0.0.1`, as DNS answers write it) is rewritten as
+  // two hexadecimal groups, so that both spellings are judged by the same rules.
+  const dotted = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(ip)
+  if (dotted) {
+    const value = ipv4ToInt(dotted[1]!)
+    if (value === null) return true
+    ip = `${ip.slice(0, dotted.index)}${(value >>> 16).toString(16)}:${(value & 0xffff).toString(16)}`
+  }
 
   const halves = ip.split('::')
   if (halves.length > 2) return true
@@ -71,6 +75,18 @@ export function isBlockedIPv6(raw: string): boolean {
   if ((groups[0]! & 0xfe00) === 0xfc00) return true // fc00::/7 unique-local
   if ((groups[0]! & 0xffc0) === 0xfe80) return true // fe80::/10 link-local
   if ((groups[0]! & 0xff00) === 0xff00) return true // ff00::/8 multicast
+
+  // IPv4-mapped (::ffff:0:0/96), IPv4-compatible (::/96) and NAT64 (64:ff9b::/96)
+  // reach the very host of their last 32 bits: judged on that IPv4 address.
+  // `new URL` writes them in hexadecimal (`::ffff:7f00:1`).
+  const zeros = (from: number, to: number) => groups.slice(from, to).every((g) => g === 0)
+  const mapped = zeros(0, 5) && groups[5] === 0xffff
+  const compatible = zeros(0, 6)
+  const nat64 = groups[0] === 0x64 && groups[1] === 0xff9b && zeros(2, 6)
+  if (mapped || compatible || nat64) {
+    const [high, low] = [groups[6]!, groups[7]!]
+    return isBlockedIPv4(`${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`)
+  }
   return false
 }
 

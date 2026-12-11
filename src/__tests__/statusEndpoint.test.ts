@@ -34,7 +34,8 @@ function makeReq(opts: {
 
 const readStatus = async (global: Record<string, unknown>, mediaSlug = 'media') => {
   const handler = createStatusHandler('maintenance', true, mediaSlug)
-  const res = await handler(makeReq({ global }))
+  // The full answer is public during maintenance only.
+  const res = await handler(makeReq({ global: { enabled: true, ...global } }))
   return { res, body: (await res.json()) as Record<string, unknown> }
 }
 
@@ -150,6 +151,44 @@ describe('GET /status — état effectif servi au middleware', () => {
     expect(body.backgroundColor).toBe('#0f172a')
     expect(body.backgroundOverlayOpacity).toBe(70)
     expect(body.showDashboardToggle).toBe(true)
+  })
+})
+
+describe('GET /status — hors maintenance', () => {
+  const settings = {
+    enabled: false,
+    customHTML: '<p>draft</p>',
+    scheduledStart: '2030-01-01T00:00:00.000Z',
+    excludedRoutes: '/preview-secrete',
+    messages: [{ language: 'fr', title: 'Brouillon' }],
+  }
+  const read = async (global: Record<string, unknown>, user: unknown) => {
+    const handler = createStatusHandler('maintenance', true, 'media', undefined, 1, {
+      adminAccess: ({ req }) => (req.user as unknown as { role?: string }).role === 'admin',
+    })
+    return (await (await handler(makeReq({ global, user }))).json()) as Record<string, unknown>
+  }
+
+  it('ne publie aucun reglage a un visiteur ni a un compte non admin', async () => {
+    for (const user of [null, { collection: 'users', role: 'customer' }]) {
+      expect(Object.keys(await read(settings, user)).sort()).toEqual([
+        'enabled',
+        'isAuthenticated',
+        'showDashboardToggle',
+      ])
+    }
+  })
+
+  it('garde la reponse complete pour un admin, qui previsualise la page', async () => {
+    const body = await read(settings, { collection: 'users', role: 'admin' })
+    expect(body.customHTML).toBe('<p>draft</p>')
+    expect(body.scheduledStart).toBe(settings.scheduledStart)
+  })
+
+  it('publie la page pendant la maintenance', async () => {
+    const body = await read({ ...settings, enabled: true }, null)
+    expect(body.messages).toEqual(settings.messages)
+    expect(body.excludedRoutes).toEqual(['/preview-secrete'])
   })
 })
 

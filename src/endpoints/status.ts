@@ -92,6 +92,7 @@ export function createStatusHandler(
   mediaSlug: string = 'media',
   excludedPaths: string[] = ['/admin', '/api'],
   trustedProxyHops: number = 1,
+  adminOptions: AdminAccessOptions = {},
 ): PayloadHandler {
   return async (req) => {
     // Rate limit: 60 requests per minute per IP
@@ -115,6 +116,16 @@ export function createStatusHandler(
         autoDisable: Boolean(maintenance.autoDisable),
         timezone: maintenance.timezone as string | null,
       })
+
+      // Outside maintenance nothing is on display: only the administrator who
+      // prepares and previews the page needs the settings.
+      if (!enabled && !(await isMaintenanceAdmin(req, adminOptions))) {
+        return Response.json({
+          enabled,
+          isAuthenticated: Boolean(req.user),
+          showDashboardToggle: maintenance.showDashboardToggle !== false,
+        })
+      }
 
       const excludedRoutesRaw = (maintenance.excludedRoutes as string) || ''
       const excludedRoutes = excludedRoutesRaw
@@ -201,6 +212,8 @@ export function createToggleHandler(
         slug: globalSlug,
         data: { enabled: newState },
         overrideAccess: true,
+        // Carries the user to the history hook.
+        req,
       })
 
       return Response.json({
@@ -616,6 +629,7 @@ export function createScheduleCheckHandler(
           slug: globalSlug,
           data: { enabled: newState },
           overrideAccess: true,
+          req,
         })
       }
 
