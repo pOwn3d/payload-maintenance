@@ -47,7 +47,7 @@ Since 0.6.0 the plugin is admin-only and fails closed: the configuration global 
 - **Newsletter with GDPR consent** — signup form on the page, `consent: true` required, `consentAt` / `consentSource` stored, unique unsubscribe token, duplicate prevention, admin CSV export.
 - **Page-view analytics, anonymised by default** — path, referer, user agent and a truncated IP (/24 or /48) recorded while maintenance is on, with top-paths and top-referers aggregation. `analyticsIpMode` opts into the full address or into no address at all.
 - **Retention purge** — analytics dropped after 13 months by default, on demand through `DELETE /api/maintenance/analytics/purge` and daily through a Payload Jobs task when your app runs the job system. No `setInterval`, so nothing duplicates behind several instances.
-- **Uninstaller** — `npx maintenance-uninstall` deletes the plugin's documents through the Payload Local API (all three adapters, custom slugs honoured) instead of leaving visitor IPs behind with no UI to erase them.
+- **Uninstaller** — `npx maintenance-uninstall` deletes the plugin's documents through the Payload Local API (renamed collections via `--slugs`) instead of leaving visitor IPs behind with no UI to erase them.
 - **SEO** — HTTP 503 (configurable), `Retry-After` computed from the estimated end date, `X-Robots-Tag: noindex` and `<meta name="robots" content="noindex,nofollow">`.
 - **Admin dashboard** at `/admin/maintenance` — toggle, live preview, subscriber count with CSV export, history timeline, preset gallery. Plus a toggle widget on the main dashboard and a sidebar nav link.
 - **Design customization** — Google Fonts by name, Lottie animation by URL, dark/light/auto mode, custom CSS and HTML, logo, favicon, background image, background video, split image, social links (8 platforms), contact email.
@@ -496,16 +496,31 @@ maintenancePlugin({
 npx maintenance-uninstall            # delete the plugin's documents, remove the package
 npx maintenance-uninstall --dry-run  # count what would be deleted, change nothing
 npx maintenance-uninstall --keep-data
-npx maintenance-uninstall --slugs my-subscribers,my-analytics
+npx maintenance-uninstall --slugs my-subscribers,my-history,my-analytics,my-webhook-logs
 ```
 
-**Read this before removing the plugin by hand.** Deleting the dependency and the `maintenancePlugin()` call leaves `maintenance-analytics` in your database — IP addresses, user agents and referers, with no retention — and at the same time removes the only interface able to read or erase them. That is the one thing this script exists to prevent.
+> **Versions 0.9.0 and 0.9.1:** do not run their uninstaller. `--dry-run` deleted the documents and `--slugs` was ignored. Update the package first.
+
+Run it while `maintenancePlugin()` is still in your Payload config: that is where the collections are found. Back up your database first, the deletion cannot be undone.
+
+**Read this before removing the plugin by hand.** Deleting the dependency and the `maintenancePlugin()` call leaves `maintenance-analytics` in your database — IP addresses, user agents and referers — and at the same time removes the interface able to read or erase them. That is what this script exists to prevent.
 
 What it does:
 
-1. Reports every source file referencing the package. It does **not** rewrite them: `maintenancePlugin()` sits inside your `plugins` array with your own options around it, and a regex edit there is how a `payload.config.ts` gets silently corrupted. Remove the call yourself.
-2. Deletes the documents of the four collections through the **Payload Local API** (`payload run`), so it works on SQLite, PostgreSQL and MongoDB and honours your custom slugs. A destructive step only runs when the plugin is actually detected here — a source reference or the dependency in `package.json` — or with `--force-data`.
+1. Reports every source file referencing the package. It does **not** rewrite them: `maintenancePlugin()` sits inside your `plugins` array with your own options around it, and a regex edit there is how a `payload.config.ts` gets silently corrupted. Remove the call yourself, after the script.
+2. Deletes the documents of the four collections through the **Payload Local API** (`payload run`), so it works through your database adapter. A destructive step only runs when the plugin is actually detected here — a source reference or the dependency in `package.json` — or with `--force-data`.
 3. Removes the package and regenerates the import map.
+
+It stops with a non-zero exit code, and **keeps the package installed**, when the purge fails, when none of the collections is in your config, or when `--slugs` names a collection that does not exist. An unknown option stops it before anything happens.
+
+`--slugs` **replaces** the default list: name every collection you want emptied. Without it, a default collection that is not in your config (feature disabled, or renamed) is reported and skipped.
+
+The data step can also be run on its own. It deletes nothing without `--confirm`:
+
+```bash
+pnpm payload run node_modules/@consilioweb/payload-maintenance/scripts/purge-data.mjs --dry-run
+pnpm payload run node_modules/@consilioweb/payload-maintenance/scripts/purge-data.mjs --confirm
+```
 
 What it deliberately does **not** do: drop tables. Payload owns the schema, and a plugin dropping tables from under it is how a database drifts from the migration ledger. The script prints the statements for your adapter; run one, then `payload migrate:create` so your migrations match the new config.
 

@@ -55,6 +55,7 @@
   "files": [
     "dist",
     "scripts",
+    "!scripts/__tests__",
     "README.md",
     "LICENSE"
   ],
@@ -122,6 +123,7 @@
     "node": ">=18"
   },
   "devDependencies": {
+    "@payloadcms/db-sqlite": "3.88.0",
     "@payloadcms/translations": "^3.88.0",
     "@payloadcms/ui": "^3.88.0",
     "@types/react": "^19.2.18",
