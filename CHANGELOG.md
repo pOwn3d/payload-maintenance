@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A signed-in administrator got the maintenance page on hosts that set `serverURL` or `csrf`.**
+- Concurrent requests share one status call, and that call is no longer subject to the public rate
+  limit (when `PAYLOAD_SECRET` is the secret of your config).
+- The middleware no longer gates its own status endpoint when `/api` is left out of `excludedPaths`.
+- The README said a database outage always keeps the site in maintenance; that holds only for an
+  instance that has already read the status.
 - **A switch made by hand now outranks the scheduled window.** Switching maintenance on after a
   window had ended, or off while it was running, was undone by the schedule. The automation that
   contradicts your choice is now unticked (auto-disable or auto-enable); tick it again for the next
@@ -69,11 +75,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - README: the `proxy.ts` variant of the Quick Start for Next.js 16.
 - CI runs the checks a second time on Next.js 16 with the latest Payload release.
+- `failClosed` middleware option: serve the maintenance page while the status has never been read.
+  Default `false`, as before.
 - `lockDocuments` plugin option: set it to `false` before removing the plugin. Default unchanged, so
   upgrading changes no schema.
 
 ### Changed
 
+- **Without a trusted client address (`trustProxy: false`), status, unsubscribe and newsletter no
+  longer share one per-IP bucket** between all visitors, which any of them could fill. Newsletter
+  keeps its global cap (200 per minute); track keeps its shared limit of 30 views per minute.
 - Every Local API call states `overrideAccess: true`. No change on Payload 3, where it is the
   default; it stops depending on that default.
 - Publishing now runs the dependency audit and stops on a high or critical advisory.

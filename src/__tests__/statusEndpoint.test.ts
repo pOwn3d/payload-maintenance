@@ -1,6 +1,10 @@
 import type { PayloadRequest } from 'payload'
 import { describe, expect, it, vi } from 'vitest'
-import { createStatusHandler, createTrackViewHandler } from '../endpoints/status.js'
+import {
+  createStatusHandler,
+  createTrackViewHandler,
+  createUnsubscribeHandler,
+} from '../endpoints/status.js'
 
 /**
  * The status endpoint is what the middleware and the public maintenance page
@@ -311,5 +315,21 @@ describe('POST /track — mode de stockage de l IP', () => {
     // Même /24, seau distinct.
     const neighbour = await handler(makeTrackReq(rows, '198.51.100.11'))
     expect(neighbour.status).toBe(200)
+  })
+})
+
+describe('GET /status — sans adresse fiable', () => {
+  it('ne bloque pas tout le monde après 60 appels quand trustProxy est faux', async () => {
+    const handler = createStatusHandler('maintenance', false)
+    for (let i = 0; i < 60; i++) await handler(makeReq({}))
+    expect((await handler(makeReq({}))).status).toBe(200)
+  })
+})
+
+describe('GET /unsubscribe — sans adresse fiable', () => {
+  it('ne refuse pas un désinscrit parce que d autres ont appelé avant lui', async () => {
+    const handler = createUnsubscribeHandler('maintenance-subscribers', false)
+    for (let i = 0; i < 10; i++) await handler(makeReq({}))
+    expect((await handler(makeReq({}))).status).not.toBe(429)
   })
 })

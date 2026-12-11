@@ -4,6 +4,7 @@ import { rateLimit, rateLimitResponse } from '../utils/rateLimiter.js'
 import { getEffectiveEnabled, checkScheduleState, disarmSchedule } from '../utils/schedule.js'
 import { isMaintenanceAdmin, unauthorizedResponse, type AdminAccessOptions } from '../utils/access.js'
 import { resolveClientIP } from '../utils/clientIp.js'
+import { INTERNAL_TICKET_HEADER, verifyInternalTicket } from '../utils/bypassToken.js'
 import { anonymizeIp, type AnalyticsIpMode } from '../utils/anonymizeIp.js'
 import { runRetentionPurge, type RetentionOptions } from '../utils/retention.js'
 
@@ -47,6 +48,18 @@ function getClientIP(req: any, trustProxy: boolean = true, trustedProxyHops: num
   return (
     resolveClientIP(req.headers, { trustProxy, trustedProxyHops, directIp: req.ip }) || 'unknown'
   )
+}
+
+/**
+ * Per-caller limit, applied only to a caller we can name. Without a trusted
+ * address every visitor would share one bucket, and one of them could lock out
+ * all the others. /newsletter keeps its global cap. /track does not use this:
+ * its shared bucket bounds the rows anonymous callers can write, and filling it
+ * only costs statistics.
+ */
+function limitCaller(endpoint: string, ip: string, maxPerMinute: number) {
+  if (ip === 'unknown') return { allowed: true, retryAfter: 0 }
+  return rateLimit(`${endpoint}:${ip}`, maxPerMinute, 60_000)
 }
 
 /**
@@ -95,10 +108,17 @@ export function createStatusHandler(
   adminOptions: AdminAccessOptions = {},
 ): PayloadHandler {
   return async (req) => {
-    // Rate limit: 60 requests per minute per IP
-    const ip = getClientIP(req, trustProxy, trustedProxyHops)
-    const { allowed, retryAfter } = rateLimit(`status:${ip}`, 60, 60_000)
-    if (!allowed) return rateLimitResponse(retryAfter)
+    // Rate limit: 60 requests per minute per IP. The middleware's own call is
+    // exempt: visitors must not be able to stop it from reading the status.
+    const internal = await verifyInternalTicket(
+      req.payload.config?.secret,
+      req.headers.get(INTERNAL_TICKET_HEADER),
+    )
+    if (!internal) {
+      const ip = getClientIP(req, trustProxy, trustedProxyHops)
+      const { allowed, retryAfter } = limitCaller('status', ip, 60)
+      if (!allowed) return rateLimitResponse(retryAfter)
+    }
 
     try {
       const maintenance = await req.payload.findGlobal({
@@ -255,7 +275,7 @@ export function createNewsletterHandler(
     // here, so a host that had explicitly disabled proxy trust was still rate
     // limited on a header the caller controls.
     const ip = getClientIP(req, trustProxy, trustedProxyHops)
-    const { allowed, retryAfter } = rateLimit(`newsletter:${ip}`, 5, 60_000)
+    const { allowed, retryAfter } = limitCaller('newsletter', ip, 5)
     if (!allowed) return rateLimitResponse(retryAfter)
     const global = rateLimit('newsletter:__all__', GLOBAL_WRITE_LIMITS.newsletter, 60_000)
     if (!global.allowed) return rateLimitResponse(global.retryAfter)
@@ -668,7 +688,7 @@ export function createUnsubscribeHandler(
   return async (req) => {
     // Rate limit: 10 requests per minute per IP to prevent DB enumeration
     const ip = getClientIP(req, trustProxy, trustedProxyHops)
-    const { allowed, retryAfter } = rateLimit(`unsubscribe:${ip}`, 10, 60_000)
+    const { allowed, retryAfter } = limitCaller('unsubscribe', ip, 10)
     if (!allowed) return rateLimitResponse(retryAfter)
 
     const url = new URL(req.url || '', 'http://localhost')

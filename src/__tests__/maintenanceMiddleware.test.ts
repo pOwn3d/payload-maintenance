@@ -507,6 +507,54 @@ describe('middleware — statut indisponible', () => {
   })
 })
 
+describe('middleware — démarrage à froid', () => {
+  const down = (status: number) => () => Response.json({ error: 'unavailable' }, { status })
+
+  it('sert la maintenance quand failClosed est demandé et que le statut ne répond pas', async () => {
+    for (const status of [503, 429]) {
+      installFetch({ status: down(status) })
+      const middleware = await makeMiddleware({ failClosed: true })
+      expect((await middleware(request('/blog')))?.status, String(status)).toBe(503)
+    }
+  })
+
+  it('rouvre selon le statut dès qu il répond, même avec failClosed', async () => {
+    let up = false
+    installFetch({ status: () => (up ? Response.json({ enabled: false }) : down(503)()) })
+    const middleware = await makeMiddleware({ failClosed: true })
+    expect((await middleware(request('/blog')))?.status).toBe(503)
+    up = true
+    expect(await middleware(request('/blog'))).toBeNull()
+  })
+
+  it('ne fait qu un appel au statut pour une rafale de 200 requêtes, et n en laisse passer aucune', async () => {
+    let release!: (response: Response) => void
+    const answer = new Promise<Response>((resolve) => (release = resolve))
+    const { calls, fetchMock } = installFetch()
+    const route = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input: unknown, init?: unknown) => {
+      if (!String(input).includes('/maintenance/status')) return route(input, init)
+      calls.push(String(input))
+      return answer
+    })
+    const middleware = await makeMiddleware()
+
+    const burst = Array.from({ length: 200 }, (_, i) => middleware(request(`/page-${i}`)))
+    release(Response.json({ enabled: true }))
+    const responses = await Promise.all(burst)
+
+    expect(calls.filter((url) => url.includes('/maintenance/status'))).toHaveLength(1)
+    expect(responses.filter((response) => response?.status === 503)).toHaveLength(200)
+  })
+
+  it('ne se bloque pas elle-même quand /api n est pas dans les chemins exclus', async () => {
+    const { calls } = installFetch({ status: maintenanceOn() })
+    const middleware = await makeMiddleware({ excludedPaths: ['/admin'] })
+    expect(await middleware(request('/api/maintenance/status'))).toBeNull()
+    expect(calls).toHaveLength(0)
+  })
+})
+
 describe('middleware — planification', () => {
   it('bloque pendant une fenêtre planifiée même si le statut annonce le site ouvert', async () => {
     installFetch({

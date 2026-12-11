@@ -2,8 +2,10 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { checkScheduleState } from '../utils/schedule.js'
 import { resolveClientIP } from '../utils/clientIp.js'
 import {
+  INTERNAL_TICKET_HEADER,
   sha256Hex,
   signBypassToken,
+  signInternalTicket,
   timingSafeEqualString,
   verifyBypassToken,
 } from '../utils/bypassToken.js'
@@ -65,6 +67,12 @@ export interface MaintenanceMiddlewareConfig {
 
   /** Lifetime of the bypass cookie in seconds (default: 86400). */
   bypassCookieMaxAge?: number
+
+  /** What to do while the status has never been read, e.g. a new instance whose
+   *  database is down: `false` (default) serves the site, `true` serves the
+   *  maintenance page. Once a status has been read, the last one is kept
+   *  whatever this says. */
+  failClosed?: boolean
 }
 
 interface CachedStatus {
@@ -77,11 +85,17 @@ interface CachedStatus {
 }
 
 let cachedStatus: CachedStatus | null = null
+/** The status call in flight: concurrent requests wait for it instead of adding theirs. */
+let pendingStatus: Promise<CachedStatus> | null = null
+
+/** A call that never answers must not hold every later request behind it. */
+const STATUS_TIMEOUT_MS = 30_000
+const INTERNAL_TICKET_LIFETIME_MS = 60_000
 
 /** Last-resort state when the status endpoint has never answered successfully. */
-function coldStartStatus(now: number): CachedStatus {
+function coldStartStatus(now: number, failClosed: boolean): CachedStatus {
   return {
-    enabled: false,
+    enabled: failClosed,
     excludedRoutes: [],
     authBypass: true,
     isAuthenticated: false,
@@ -94,15 +108,39 @@ async function fetchMaintenanceStatus(
   origin: string,
   statusEndpoint: string,
   cacheDuration: number,
+  failClosed: boolean,
 ): Promise<CachedStatus> {
-  const now = Date.now()
-  if (cachedStatus && now - cachedStatus.timestamp < cacheDuration * 1000) {
+  if (cachedStatus && Date.now() - cachedStatus.timestamp < cacheDuration * 1000) {
     return cachedStatus
   }
 
+  pendingStatus ??= readMaintenanceStatus(origin, statusEndpoint, failClosed).finally(() => {
+    pendingStatus = null
+  })
+  return pendingStatus
+}
+
+async function readMaintenanceStatus(
+  origin: string,
+  statusEndpoint: string,
+  failClosed: boolean,
+): Promise<CachedStatus> {
+  const now = Date.now()
   try {
+    const secret = process.env.PAYLOAD_SECRET
     const res = await fetch(`${origin}${statusEndpoint}`, {
       cache: 'no-store',
+      signal: AbortSignal.timeout(STATUS_TIMEOUT_MS),
+      ...(secret
+        ? {
+            headers: {
+              [INTERNAL_TICKET_HEADER]: await signInternalTicket(
+                secret,
+                now + INTERNAL_TICKET_LIFETIME_MS,
+              ),
+            },
+          }
+        : {}),
     } as RequestInit)
     // A non-2xx answer (503 when the database is down, 429 under rate limiting)
     // still parses as JSON, so an unchecked res.json() used to be read as
@@ -139,7 +177,7 @@ async function fetchMaintenanceStatus(
     // The stale entry is returned as-is (its timestamp is not refreshed), so the
     // next request retries the endpoint rather than caching the failure.
     console.warn(`[maintenance] Status check failed, keeping last known state: ${error}`)
-    return cachedStatus ?? coldStartStatus(now)
+    return cachedStatus ?? coldStartStatus(now, failClosed)
   }
 }
 
@@ -277,8 +315,11 @@ async function validateAuthToken(
     // stops a customer/member account from bypassing maintenance mode.
     // The cookie must be echoed back under its configured name: a host with a
     // custom cookiePrefix was silently losing the bypass.
+    // The token also travels as `Authorization`: with `serverURL` or `csrf` set,
+    // Payload ignores a cookie that comes without `Origin` or `Sec-Fetch-Site`,
+    // which a server-side call has neither of.
     const meRes = await fetch(`${origin}/api/${usersCollectionSlug}/me`, {
-      headers: { Cookie: `${authCookieName}=${token}` },
+      headers: { Authorization: `JWT ${token}`, Cookie: `${authCookieName}=${token}` },
       cache: 'no-store',
     } as RequestInit)
     if (meRes.ok) {
@@ -388,6 +429,7 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
   const trustProxy = config.trustProxy !== false
   const trustedProxyHops = Math.max(1, Math.floor(config.trustedProxyHops ?? 1))
   const bypassCookieMaxAge = Math.max(60, Math.floor(config.bypassCookieMaxAge ?? 60 * 60 * 24))
+  const failClosed = config.failClosed === true
 
   if (allowedIPs.length > 0 && !trustProxy) {
     console.warn(
@@ -416,8 +458,9 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
       return null
     }
 
-    // Never block the maintenance page API endpoint itself
-    if (pathname === maintenancePagePath) {
+    // Never block the two endpoints this middleware calls itself: gating the
+    // status call would make it wait for its own answer.
+    if (pathname === maintenancePagePath || pathname === statusEndpoint) {
       return null
     }
 
@@ -429,7 +472,12 @@ export function createMaintenanceMiddleware(config: MaintenanceMiddlewareConfig 
     }
 
     const origin = config.apiUrl || request.nextUrl.origin
-    const status = await fetchMaintenanceStatus(origin, statusEndpoint, cacheDuration)
+    const status = await fetchMaintenanceStatus(
+      origin,
+      statusEndpoint,
+      cacheDuration,
+      failClosed,
+    )
 
     if (!status.enabled) return null
 

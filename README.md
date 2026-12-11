@@ -12,7 +12,7 @@ Taking a Payload site offline usually means hand-rolling a Next.js middleware, a
 
 Around that core it adds what an incident actually needs: an audit trail of who took the site down and for how long, Slack/Discord webhooks with retry, a GDPR-compliant newsletter form with unsubscribe, page-view analytics, and scheduled windows.
 
-Since 0.6.0 the plugin is admin-only and fails closed: the configuration global is no longer world-readable, the admin endpoints reject users from non-admin auth collections, and a database outage keeps the site in maintenance instead of silently reopening it.
+Since 0.6.0 the plugin is admin-only and fails closed: the configuration global is no longer world-readable, the admin endpoints reject users from non-admin auth collections, and a running instance keeps the last state it read when the database goes down, instead of silently reopening a site in maintenance. An instance that has never read the status serves the site by default; set [`failClosed`](#when-the-status-cannot-be-read) to serve the maintenance page instead.
 
 ## Table of Contents
 
@@ -58,8 +58,8 @@ Since 0.6.0 the plugin is admin-only and fails closed: the configuration global 
 - **Admin-only authorization** — the maintenance global and the seven admin endpoints require a user of the Payload admin collection (`config.admin.user`) who also passes that collection's `access.admin` when it defines one, not merely `req.user`. Override with `adminCollectionSlug`, or plug your own RBAC with `adminAccess`.
 - **The `/admin/maintenance` view is gated too** — Payload deliberately skips its own `canAccessAdmin` redirect for *custom* admin views and delegates the decision to the view, so `/admin/maintenance` enforces it itself: it requires both Payload's `canAccessAdmin` and the same `isMaintenanceAdmin` gate as the endpoints, and redirects to `/admin/unauthorized` otherwise. Without it, a member of any other auth collection of your app (a `customers` account created by public sign-up) reached the admin panel through this route.
 - **Field-level guards** — `webhooks[].url`, `bypassSecret`, `allowedIPs` and `notifyEmail` carry their own `access.read`, so they stay hidden even if a host re-opens the global.
-- **Rate limiting per IP** on the public endpoints: status 60/min, newsletter 5/min, track 30/min, unsubscribe 10/min.
-- **Fail-closed status** — `GET /status` answers `503` instead of a fabricated `{ enabled: false }` when the global cannot be read, and the middleware keeps the last known state when `/status` fails.
+- **Rate limiting per IP** on the public endpoints: status 60/min, newsletter 5/min, track 30/min, unsubscribe 10/min. Newsletter and track also have a cap for all callers together (200 and 600 per minute). See [Client IP and proxies](#client-ip-and-proxies).
+- **Fail-closed status** — `GET /status` answers `503` instead of a fabricated `{ enabled: false }` when the global cannot be read, and the middleware keeps the last known state when `/status` fails (see [`failClosed`](#when-the-status-cannot-be-read) for an instance that has none yet).
 - **Auth cookie validation** — the middleware validates the Payload token against `/api/<usersCollectionSlug>/me` (positive and negative answers cached 15s; transient failures are not cached).
 - **Input validation** — email regex on signup, IANA timezone, schedule cross-field (end after start), custom CSS rejecting `script`/`iframe`, preset ID whitelist, UUID check on unsubscribe.
 - **CSV export hardening** — every cell quoted, and formula-injection prefixes (`=`, `+`, `-`, `@`, tab, CR) neutralised.
@@ -227,7 +227,7 @@ Each was re-examined rather than assumed dead. Four cannot be wired at all witho
 | `enableScheduling` | `boolean` | `true` | Add scheduled maintenance and the `schedule-check` endpoint |
 | `adminCollectionSlug` | `string` | Payload's admin collection (`config.admin.user`) | Collection whose users may administer maintenance mode: toggle, stats, export, analytics, presets, and read/update the global. When that collection defines `access.admin`, the user must pass it too |
 | `adminAccess` | `({ req }) => boolean \| Promise<boolean>` | `undefined` | Custom authorization check for the admin endpoints, the global and the `/admin/maintenance` view. Overrides `adminCollectionSlug` and the collection's `access.admin` — plug your own RBAC here. Note: the admin **view** additionally requires Payload's own `canAccessAdmin`, so granting maintenance to a collection outside `config.admin.user` opens the endpoints, not that page (Payload refuses that account everywhere else in `/admin` anyway) |
-| `trustProxy` | `boolean` | `true` | Trust `x-forwarded-for` / `x-real-ip` when resolving the client IP. Now forwarded to **every** rate-limited endpoint (`/status`, `/newsletter`, `/track`, `/unsubscribe`). Set `false` when not behind a trusted reverse proxy |
+| `trustProxy` | `boolean` | `true` | Trust `x-forwarded-for` / `x-real-ip` when resolving the client IP, on every rate-limited endpoint (`/status`, `/newsletter`, `/track`, `/unsubscribe`). Set `false` when not behind a trusted reverse proxy, see [Client IP and proxies](#client-ip-and-proxies) |
 | `trustedProxyHops` | `number` | `1` | How many reverse proxies append to `x-forwarded-for`. The client IP is read as `parts[length - trustedProxyHops]`, because a conforming proxy **appends** the peer address — the first element of the header is whatever the caller sent. Use `2` for CDN + load balancer |
 | `allowedWebhookHosts` | `string[]` | `undefined` | Allow-list of hostnames the webhook sender may contact (sub-domains match). **Recommended** — it is the only SSRF control that does not depend on DNS timing. Private, loopback, link-local and plaintext `http://` targets are refused regardless of this option |
 | ~~`allowedIPs`~~ | `string[]` | `[]` | **Deprecated — no effect.** The IP check runs in the Next.js middleware: pass it to `createMaintenanceMiddleware({ allowedIPs })` |
@@ -258,6 +258,25 @@ Everything passed to `createMaintenanceMiddleware()`.
 | `trustProxy` | `boolean` | `true` | Trust `x-forwarded-for` / `x-real-ip` when resolving the client IP for the `allowedIPs` check. Distinct from the plugin option of the same name |
 | `trustedProxyHops` | `number` | `1` | Number of reverse proxies appending to `x-forwarded-for`. The trusted value is the entry the closest proxy added, not the first element of the header |
 | `bypassCookieMaxAge` | `number` | `86400` | Lifetime of the bypass cookie, in seconds. The cookie carries a signed, expiring proof — never a boolean |
+| `failClosed` | `boolean` | `false` | Serve the maintenance page while the status has never been read, see below |
+
+### When the status cannot be read
+
+The middleware asks `GET /status` at most once per `cacheDuration`; requests arriving while that call is pending wait for it. When it fails (database down, error, no answer within 30 seconds):
+
+- an instance that has already read a status keeps it;
+- an instance that never has (just started or redeployed) **serves the site** by default. With `failClosed: true` it serves the maintenance page until the status answers, which also takes the site offline if `/status` is simply misconfigured.
+
+The status call is exempt from the rate limit when the middleware can read `PAYLOAD_SECRET` from its environment and it is the secret of your Payload config. With a secret from another source, that call counts like a visitor's.
+
+On an admin login, the middleware checks the session cookie with Payload by sending the token in an `Authorization: JWT` header, which works with `serverURL` and `csrf` set. If you change `auth.jwtOrder`, keep `JWT` in it.
+
+### Client IP and proxies
+
+Next.js and Payload do not tell the plugin the address of the connection. The only source is the `x-forwarded-for` / `x-real-ip` header, and **with no reverse proxy in front of your app, the visitor writes that header**.
+
+- **Behind a proxy** (Vercel, Nginx, Caddy, a CDN…): keep `trustProxy: true` and set `trustedProxyHops` to the number of proxies.
+- **Without a proxy**: set `trustProxy: false` in both the plugin and the middleware, and do not use `allowedIPs`: anyone could send an allowed address. With `trustProxy: false` no caller can be told apart: status and unsubscribe are not limited, newsletter keeps its cap of 200 per minute for everyone together, and track records at most 30 views per minute in total. Subscribers and analytics rows get `unknown` as their IP.
 
 ## Templates
 
