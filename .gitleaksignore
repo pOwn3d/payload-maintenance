@@ -1,0 +1,2 @@
+# Not a secret: a fake session cookie in a test, whose signature is the literal word "signature".
+e1a44ea487ef7b4bd7bca93244cbdc70223beb8c:src/__tests__/maintenanceMiddleware.test.ts:generic-api-key:847
